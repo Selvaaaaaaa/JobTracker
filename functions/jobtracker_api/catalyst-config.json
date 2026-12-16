@@ -1,0 +1,11 @@
+{
+  "deployment": {
+    "name": "jobtracker_api",
+    "stack": "node24",
+    "type": "advancedio",
+    "env_variables": {}
+  },
+  "execution": {
+    "main": "dist/index.js"
+  }
+}

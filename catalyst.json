@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "targets": ["jobtracker_api"],
+    "ignore": ["src/**", "tests/**"],
+    "source": "functions"
+  },
+  "client": {
+    "source": "client/dist"
+  }
+}

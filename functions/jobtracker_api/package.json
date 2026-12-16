@@ -1,0 +1,10 @@
+{
+  "name": "jobtracker_api",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "private": true,
+  "dependencies": {
+    "@zcatalyst/auth": "1.0.1",
+    "@zcatalyst/datastore": "1.0.0"
+  }
+}

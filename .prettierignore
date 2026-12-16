@@ -1,0 +1,9 @@
+.tools
+.github/modernize
+node_modules
+dist
+coverage
+test-results
+playwright-report
+.catalystrc
+**/package-lock.json
