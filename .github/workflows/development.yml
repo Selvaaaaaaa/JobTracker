@@ -1,0 +1,37 @@
+name: Deploy verified Development build
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: jobtracker-release
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+  development:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    environment: development
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Require approved Development setup
+        env:
+          READY: ${{ vars.CATALYST_DEVELOPMENT_READY }}
+        run: test "$READY" = "yes"
+      - run: npm ci && npm ci --prefix functions/jobtracker_api && npm run build
+      - run: npm install -g zcatalyst-cli@1.30.0
+      - name: Deploy client and function to Development
+        env:
+          TOKEN: ${{ secrets.CATALYST_CLI_TOKEN }}
+          PROJECT: ${{ vars.CATALYST_PROJECT_ID }}
+          ORG: ${{ vars.CATALYST_ORG_ID }}
+        run: |
+          test -n "$TOKEN" && test -n "$PROJECT" && test -n "$ORG" || exit 1
+          catalyst init -ni --org "$ORG" --project "$PROJECT" --token "$TOKEN"
+          catalyst deploy --only functions,client --project "$PROJECT" --org "$ORG" --token "$TOKEN" -ni

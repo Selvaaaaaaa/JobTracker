@@ -1,0 +1,38 @@
+import { resolve } from 'node:path'
+import { defineConfig, mergeConfig } from 'vite'
+import config from '../vite.config'
+import { api } from '../functions/jobtracker_api/src/http'
+import { memory } from './memory'
+const origin = 'http://127.0.0.1:5174'
+const handle = api(memory(), origin)
+export default mergeConfig(
+  config,
+  defineConfig({
+    resolve: { alias: { '@zcatalyst/auth/web': resolve('tests/local-auth.ts') } },
+    server: { host: '127.0.0.1', port: 5174, strictPort: true, cors: false },
+    plugins: [
+      {
+        name: 'isolated-test-api',
+        transformIndexHtml(html) {
+          return html.replace(
+            '<body>',
+            '<body><div role="note" style="padding:6px;text-align:center;background:#fff1c6;color:#493000;position:relative;z-index:1">Local demo · Synthetic data only · Email and authentication simulated</div>',
+          )
+        },
+        configureServer(vite) {
+          vite.middlewares.use((req, res, next) => {
+            if (req.headers.host !== '127.0.0.1:5174') {
+              res.writeHead(403).end()
+              return
+            }
+            if (req.url?.startsWith('/api/v1/')) {
+              void handle(req, res)
+              return
+            }
+            next()
+          })
+        },
+      },
+    ],
+  }),
+)
