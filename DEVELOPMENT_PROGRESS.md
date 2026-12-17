@@ -31,6 +31,7 @@ The AWS migration and release hardening are the contents of the public repositor
 - Reran the 34 unit and HTTP tests, including five DynamoDB integration tests, using a fresh loopback emulator. An initial run against an older long-running emulator timed out. Isolating the fixture and setting bounded request and suite timeouts made the release run repeatable. Four Playwright cases, the production builds, bundle safety and API denial checks passed.
 - Expanded ignore rules for generated starter credentials and database files outside their normal directory. Gitleaks and an independent Git-object audit found no secrets or private artifacts in the migration history. The only Catalyst references in the release tree describe its history, ignore its private config or document the separate cleanup plan.
 - Both SAM templates, Compose configuration and both workflows passed local validation. npm reported zero known dependency advisories.
+- Added a Git line-ending rule after a fresh Windows checkout converted source files to CRLF and failed Prettier. The rule keeps clean checkouts consistent with the formatter.
 - GitHub's live verification result is tied to the release commit in [Actions](https://github.com/Selvaaaaaaa/JobTracker/actions).
 
 ## Budget, expiry and next steps
