@@ -23,7 +23,11 @@ import {
 } from 'lucide-react'
 import { cache, request, Current, Notify, Theme, Loading, Problem, Button, ApiError } from './ui'
 import type { Session } from '../../shared/model'
+import { forgetSession, initializeSession, passwordForm, signIn, signOut } from './auth'
 const Settings = lazy(() => import('./settings').then((m) => ({ default: m.Settings })))
+const AccountDeletion = lazy(() =>
+  import('./settings').then((m) => ({ default: m.AccountDeletion })),
+)
 const ProfileForm = lazy(() => import('./settings').then((m) => ({ default: m.ProfileForm })))
 const Dashboard = lazy(() => import('./dashboard'))
 const Analytics = lazy(() => import('./analytics'))
@@ -51,21 +55,24 @@ async function logout() {
   channel?.postMessage('logout')
   window.dispatchEvent(new Event('signed-out'))
   try {
-    const { zcAuth } = await import('@zcatalyst/auth/web')
-    await zcAuth.isUserAuthenticated()
-    await zcAuth.signOut('/app/')
+    await signOut()
   } catch {
     window.dispatchEvent(new Event('logout-error'))
   }
 }
+let callbackFailed = false
 function Login({ warning, denied = false }: { warning: boolean; denied?: boolean }) {
   const [failed, set] = useState(false)
-  async function signin() {
+  const [busy, setBusy] = useState(false)
+  async function signin(email?: string, password?: string) {
+    set(false)
+    setBusy(true)
     try {
-      const { zcAuth } = await import('@zcatalyst/auth/web')
-      await zcAuth.hostedSignIn('/app/')
+      await signIn(email, password)
     } catch {
       set(true)
+    } finally {
+      setBusy(false)
     }
   }
   return (
@@ -74,17 +81,55 @@ function Login({ warning, denied = false }: { warning: boolean; denied?: boolean
         <Brand />
         <h1>{denied ? 'Access denied' : 'Welcome back'}</h1>
         <p>
-          {denied
-            ? 'Check your invitation and email verification, or sign in again.'
-            : 'Sign in with the email address from your JobTracker invitation.'}
+          {passwordForm
+            ? 'Sign in with a local test account.'
+            : denied
+              ? 'Check your invitation and email verification, or sign in again.'
+              : 'Sign in with the email address from your JobTracker invitation.'}
         </p>
-        <Button onClick={signin}>Continue with email</Button>
+        {passwordForm ? (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const fields = new FormData(e.currentTarget)
+              void signin(String(fields.get('email')), String(fields.get('password')))
+            }}
+          >
+            <label>
+              Email
+              <input type="email" name="email" maxLength={254} autoComplete="username" required />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                name="password"
+                maxLength={256}
+                autoComplete="current-password"
+                required
+              />
+            </label>
+            <Button disabled={busy}>Sign in</Button>
+          </form>
+        ) : (
+          <Button disabled={busy} onClick={() => void signin()}>
+            Continue with email
+          </Button>
+        )}
         {denied && <Button onClick={logout}>Sign out</Button>}
-        <small>You can reset your password on the Catalyst sign-in page.</small>
-        {failed && <p role="alert">Sign-in requires a configured Catalyst host.</p>}
+        {!passwordForm && <small>You can reset your password on the sign-in page.</small>}
+        {failed && (
+          <p role="alert">
+            {passwordForm
+              ? 'Check your test credentials and try again.'
+              : 'Sign-in is unavailable. Try again later.'}
+          </p>
+        )}
+        {callbackFailed && <p role="alert">Sign-in did not complete. Try again.</p>}
         {warning && (
           <>
-            <p role="alert">Local data cleared. We couldn't confirm sign-out with Catalyst.</p>
+            <p role="alert">Workspace cleared. Sign-out could not be confirmed.</p>
             <Button onClick={logout}>Retry sign out</Button>
           </>
         )}
@@ -111,12 +156,12 @@ function Legal() {
       {privacy ? (
         <>
           <p>
-            JobTracker uses Zoho Catalyst to manage your login, profile, applications and their
-            history. Workspace records are used to display your tracker, calculate personal
-            statistics and produce your requested exports.
+            JobTracker uses Amazon Cognito to manage your login. JobTracker stores your profile,
+            applications and their history. Workspace records are used to display your tracker,
+            calculate personal statistics and produce your requested exports.
           </p>
           <p>
-            Your device remembers your theme. Authentication uses Catalyst session cookies.
+            Your device remembers your theme. Your workspace session is held in this browser tab.
             Operational logs can include your user ID, request paths and timestamps. Keep exported
             files private.
           </p>
@@ -167,6 +212,10 @@ function Workspace() {
     function failed() {
       warn(true)
     }
+    function clearOtherTab() {
+      void forgetSession()
+      clear()
+    }
     function restore(e: PageTransitionEvent) {
       if (e.persisted) location.reload()
     }
@@ -179,7 +228,7 @@ function Workspace() {
         const old = cache.getQueryData<Session>(['profile'])!
         request<Session>('profile')
           .then((s) => {
-            if (s.account !== old.account) clear()
+            if (s.account !== old.account || (!old.deleting && s.deleting)) clearOtherTab()
           })
           .catch(clear)
           .finally(() => {
@@ -189,14 +238,14 @@ function Workspace() {
     }
     window.addEventListener('signed-out', clear)
     window.addEventListener('logout-error', failed)
-    channel?.addEventListener('message', clear)
+    channel?.addEventListener('message', clearOtherTab)
     window.addEventListener('pageshow', restore)
     document.addEventListener('visibilitychange', check)
     return () => {
       document.documentElement.classList.remove('locked')
       window.removeEventListener('signed-out', clear)
       window.removeEventListener('logout-error', failed)
-      channel?.removeEventListener('message', clear)
+      channel?.removeEventListener('message', clearOtherTab)
       window.removeEventListener('pageshow', restore)
       document.removeEventListener('visibilitychange', check)
     }
@@ -226,7 +275,17 @@ function Workspace() {
   return (
     <Current.Provider value={q.data}>
       <Notify.Provider value={notify}>
-        {!p ? (
+        {q.data.deleting ? (
+          <main className="center">
+            <div className="auth panel">
+              <Brand />
+              <h1>Account deletion in progress</h1>
+              <Suspense fallback={<Loading />}>
+                <AccountDeletion pending onSignOut={logout} />
+              </Suspense>
+            </div>
+          </main>
+        ) : !p ? (
           <main className="center">
             <div className="auth panel">
               <Brand />
@@ -330,6 +389,7 @@ const router = createHashRouter([
         path: 'settings',
         element: (
           <Settings
+            onSignOut={logout}
             logout={
               <Button variant="outline" onClick={logout}>
                 <LogOut /> Sign out
@@ -354,8 +414,14 @@ const router = createHashRouter([
 function Edit() {
   return <Editor id={useParams().id} />
 }
-createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={cache}>
-    <RouterProvider router={router} />
-  </QueryClientProvider>,
-)
+void initializeSession()
+  .catch(() => {
+    callbackFailed = true
+  })
+  .finally(() => {
+    createRoot(document.getElementById('root')!).render(
+      <QueryClientProvider client={cache}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+  })

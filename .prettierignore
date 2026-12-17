@@ -5,5 +5,7 @@ dist
 coverage
 test-results
 playwright-report
-.catalystrc
+.local-archive
+.local-data
+.aws-sam
 **/package-lock.json

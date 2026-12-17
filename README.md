@@ -1,47 +1,51 @@
 # JobTracker
 
-Private job and internship tracking with a React client, Node 24 Advanced I/O API, Catalyst Authentication and Catalyst Data Store. This checkout supports an isolated local demo. Treat cloud integration as unverified until the [release checks](docs/catalyst.md) pass.
+A private job and internship tracker with a React and Tailwind interface, a TypeScript API and persistent DynamoDB storage. It runs on Windows locally with two fictional accounts. Future AWS deployment uses the same application and database logic.
 
-## Local demo
+## Start locally
 
-Use Node 24 from .nvmrc and npm. On a fresh checkout run the following from the repository root.
+Install Node.js 24 from `.nvmrc`, npm and Docker Desktop with the Compose plugin. From the repository root:
 
-```sh
-npm ci
-npm ci --prefix functions/jobtracker_api
-npm run dev
+```powershell
+npm.cmd ci
+npm.cmd run dev
 ```
 
-Open [the demo](http://127.0.0.1:5174/app/) and select **Continue with email** to enter a synthetic workspace. This loopback-only Vite server simulates identity, email operations and persistence. Anyone on the local machine could access it. Use fictional records only. Restarting the server resets its memory. Never use the demo as an authentication or deployment target.
+Open [JobTracker](http://127.0.0.1:5174/app/). On first startup, the app writes randomly generated starter passwords to the ignored `.local-data/starter-accounts.json`. The fictional emails are `alex@example.test` and `sam@example.test`. Each account has its own profile and sample application. The starter file contains the original passwords. A password reset changes the account's current password. Keep this directory private and use fictional data.
 
-On the original Windows checkout, the project-specific runtime is installed under the ignored .tools directory. Prepend .tools/node_modules/node-win-x64/bin and .tools/node_modules/.bin to the current shell PATH to use it. Other checkouts can use any Node version manager supporting .nvmrc.
+After the initial dependency and image downloads, the local app can run offline with the saved image. Ports 5174 and 8765 bind to loopback. Data lives in the Compose named volume. Sign in again after restarting the app.
+
+### Windows without Docker
+
+Install a Java 17+ JDK. Download the official DynamoDB Local ZIP and SHA-256 file, verify the archive checksum and extract it to `.tools/dynamodb-local`. Set `JOBTRACKER_DYNAMODB_JAR_DIR` if you extract it elsewhere. The Java launcher was verified with JDK 25 and DynamoDB Local 3.3.2. The launcher binds the emulator to loopback and stops if it cannot verify the connector layout. [AWS DynamoDB Local installation](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.DownloadingAndRunning.html)
+
+```powershell
+npm.cmd run dev -- --java
+```
+
+This mode stores its separate database under `.local-data/dynamodb`. If the checkout already has its Node 24 tools, you can prepend `.tools/node_modules/node-win-x64/bin` and `.tools/node_modules/.bin` to PATH for the current shell.
+
+### Storage, sessions and recovery
+
+- Use **Reset password** in Settings and read the verification code from `.local-data/<email>.reset.json`. The local mailbox simulates email delivery. The code is short-lived and can be used once.
+- **Delete account** removes the selected fictional identity's profile, applications and history. Sign in within five minutes of the request. If cleanup is interrupted, sign in and use **Resume deletion**. A deleted demo account stays deleted through restarts.
+- Stop the app with Ctrl+C. `docker compose down` stops Docker resources while preserving the volume. If you intentionally want to reset **all local data**, close the app and run `docker compose down --volumes` for Docker, or rename `.local-data/dynamodb` for Java. Start again to seed an empty database. Preserve the database or export first if you need the records.
+- If startup reports a blocked port, close the old app or emulator on 5174 or 8765. If Docker is unavailable, start Docker Desktop or use the Java instructions above. Use the exact 127.0.0.1 URL so the origin and cookies agree.
 
 ## Verification
 
-- `npm run verify` runs linting, Prettier checks, Vitest HTTP and unit tests, strict type checking and both builds.
-- `npm run e2e` starts its own isolated server and uses Chrome locally or Playwright Chromium in CI. Close any existing demo on port 5174 first. Screenshots under test-results contain synthetic data.
-- `npm audit --audit-level=high` and `npm audit --prefix functions/jobtracker_api --audit-level=high` check both lockfiles.
-- The test suite uses the real HTTP handlers with in-memory identity and store adapters. It does not exercise Catalyst credentials, metering or production security controls.
+- `npm run verify` runs lint, formatting, Vitest, TypeScript, both production builds and the compiled API rejection matrix.
+- `npm run e2e` runs browser regression tests against the isolated test harness. Stop the app on port 5174 first.
+- With DynamoDB Local on port 8765, set `$env:JOBTRACKER_TEST_DYNAMODB='1'` and run `npm exec -- vitest run tests/local.integration.test.ts`. These tests create and remove a separate synthetic table.
+- To check browser persistence on the running local app, run `npm exec -- playwright test --config playwright.local.config.ts`. Restart the app and database, set `$env:JOBTRACKER_PERSISTENCE_PHASE='after'` and rerun the same command. The second pass verifies and removes its synthetic record.
+- `npm run validate:infra` lints both SAM templates. `npm audit --audit-level=high` checks the locked dependencies.
 
-## Structure
+## Code map
 
-- client/src holds the React application, accessible Radix-based components, Tailwind styles, RHF forms, React Router, TanStack Query and Recharts. The client uses hash routes under /app/ for static hosting.
-- shared holds strict Zod input contracts and analytics logic. Applied dates are calendar values. History timestamps are UTC instants. The profile timezone controls reporting.
-- functions/jobtracker_api/src separates identity and database adapters, domain logic and the HTTP boundary. The build bundles shared code and leaves server SDK modules in the function package.
-- tests contains the isolated browser server, HTTP tests and Playwright scenarios. It is excluded from deployed entry points.
+- `client/src` contains the existing dashboard, tracker, analytics, forms, settings and themes.
+- `shared` contains schemas, metrics and types.
+- `backend/src` contains the shared HTTP and domain code, DynamoDB adapter and AWS Lambda and Cognito entry points.
+- `local` contains the local auth and bootstrapping code. `tests` contains separate development fixtures and verification.
+- `template.yaml` and `infra/hosting.yaml` describe the future AWS API and static frontend.
 
-## Metrics
-
-Totals count current retained applications. Jobs include every non-internship. Pending includes Applied, Under Review and On Hold. Shortlisted and Rejected use the current status. Interviews on the dashboard require Interview Scheduled and a date today or later. Upcoming activity includes dated follow-ups for active records. Monthly counts use application dates. Analytics assigns applications to the selected submission period and counts each once if the recorded history reaches an interview scheduled/completed or offer received/accepted/declined stage. A later status does not imply unrecorded earlier stages. Empty cohorts show no rate.
-
-## Release status
-
-- [x] Approved interface, local tooling, isolated workflows and test harness
-- [x] Catalyst CLI linked locally to the existing Development project
-- [ ] Verify remaining account allowances and cloud permissions
-- [ ] Confirm encrypted storage, native auth, two-account isolation, gateway and concurrency in Development
-- [ ] Prove fresh identity verification and resumable account erasure
-- [ ] Review security, retention, availability and costs, then verify CI on GitHub
-- [ ] Obtain explicit approval before Production and verify the final HTTPS URL
-
-See [SECURITY.md](SECURITY.md) and [the Catalyst runbook](docs/catalyst.md).
+See [AWS deployment and cost review](docs/aws.md), [security](SECURITY.md) and [development progress](DEVELOPMENT_PROGRESS.md).

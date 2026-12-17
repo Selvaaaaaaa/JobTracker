@@ -8,14 +8,27 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
-        codeSplitting: { groups: [{ name: 'validation', test: /node_modules[\\/]zod[\\/]/ }] },
+        codeSplitting: {
+          groups: [
+            { name: 'validation', test: /node_modules[\\/]zod[\\/]/ },
+            { name: 'oidc', test: /node_modules[\\/]oidc-client-ts[\\/]/ },
+          ],
+        },
       },
     },
   },
   server: {
     fs: {
       allow: ['client', 'shared', 'node_modules'],
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.catalystrc'],
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem}',
+        '**/.git/**',
+        '**/.aws/**',
+        '**/.local-data/**',
+        '**/.local-archive/**',
+      ],
     },
   },
 })

@@ -1,9 +1,9 @@
-import { createServer, IncomingMessage } from 'node:http'
-import { Socket } from 'node:net'
-import { Workspace } from '../functions/jobtracker_api/src/store'
+import { createServer } from 'node:http'
+import { Readable } from 'node:stream'
+import { Workspace } from '../backend/src/store'
 import { once } from 'node:events'
 import { afterAll, beforeAll, it, expect, describe, vi } from 'vitest'
-import { api } from '../functions/jobtracker_api/src/http'
+import { api } from '../backend/src/http'
 import { memory } from './memory'
 import { blank, today, entry } from '../shared/model'
 import { metrics } from '../shared/metrics'
@@ -49,32 +49,28 @@ const data = {
   status: 'Offer Received',
 }
 it('hides interrupted deletions and retries only the remaining private revisions', async () => {
-  const req = new IncomingMessage(new Socket())
-  req.headers.cookie = 'fixture=101'
+  const req = Object.assign(Readable.from([]), { headers: { cookie: 'fixture=101' } })
   const { db } = await memory()(req)
   const workspace = new Workspace(db)
   const fields = entry.parse(data)
-  const id = await workspace.create(fields)
-  const other = await workspace.create(fields)
+  await workspace.saveProfile({ username: 'tester', displayName: 'Tester', timeZone: 'UTC' }, true)
+  const id = await workspace.create(fields, crypto.randomUUID())
+  const other = await workspace.create(fields, crypto.randomUUID())
   await workspace.update(id, 1, { status: 'Applied' }, 'Private timeline')
-  const remove = db.remove
-  db.remove = async (table, ids) => {
-    await remove(table, ids.slice(0, 1))
+  const clear = db.clearHistory
+  db.clearHistory = async () => {
     throw new Error('Interrupted')
   }
   await expect(workspace.delete(id, 2)).rejects.toThrow('Interrupted')
   expect((await workspace.read()).map((app) => app.id)).toEqual([other])
   await expect(workspace.one(id)).rejects.toMatchObject({ status: 404 })
   await expect(workspace.create(fields, id)).rejects.toMatchObject({ status: 409 })
-  db.remove = remove
+  db.clearHistory = clear
   await workspace.delete(id, 2)
   await workspace.delete(id, 2)
   await expect(workspace.create(fields, id)).rejects.toMatchObject({ status: 409 })
-  // Simulate an in-flight insert that passed the initial check before deletion.
-  await expect(workspace.commit(id, 1, fields)).rejects.toMatchObject({ status: 409 })
-  expect(await db.read('Application_Revisions', id)).toEqual([
-    expect.objectContaining({ Kind: 'delete', Changes: '{}', Change_Note: ' ' }),
-  ])
+  expect(await db.get(id)).toBe('deleted')
+  expect(await db.history(id, 2)).toEqual([])
   expect((await workspace.one(other)).version).toBe(1)
 })
 beforeAll(async () => {
@@ -176,7 +172,7 @@ describe('authorization via HTTP with isolated mock identities and database', ()
     const broken = createServer(
       api(async (req) => {
         const id = await auth(req)
-        id.db.insert = async () => {
+        id.db.save = async () => {
           throw new Error('sensitive')
         }
         return id

@@ -70,7 +70,12 @@ export const profile = z.strictObject({
     }, 'Choose a valid timezone.'),
 })
 export type Profile = z.infer<typeof profile>
-export type Session = { email: string; profile: Profile | null; account: string }
+export type Session = {
+  email: string
+  profile: Profile | null
+  account: string
+  deleting?: boolean
+}
 export const entry = z.strictObject({
   company: text.min(1, 'Enter the company name.'),
   title: text.min(1, 'Enter a job title.'),
@@ -103,6 +108,9 @@ export const change = z.strictObject({
 export type Entry = z.infer<typeof entry>
 export type Status = Entry['status']
 export type EventItem = { from: Status | null; to: Status; at: string; note: string }
+export type ApplicationSnapshot = Omit<Application, 'history'> & {
+  milestones: { interviewed: boolean; offered: boolean }
+}
 export type Application = Entry & {
   id: string
   version: number
@@ -191,7 +199,7 @@ export const blank = (day: string): Entry => ({
   priority: '',
   notes: '',
 })
-export function summary(a: Application) {
+export function summary(a: Omit<Application, 'history'>) {
   const { id, title, company, type, applied, status, interview, followUp } = a
   return { id, title, company, type, applied, status, interview, followUp }
 }

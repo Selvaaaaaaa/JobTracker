@@ -8,6 +8,7 @@ import { Sun, Moon, Monitor, X, Plus, ChevronRight, ArrowLeft } from 'lucide-rea
 import { Link } from 'react-router-dom'
 import { colors, human, type Status, type Session, type Row } from '../../shared/model'
 import { QueryClient } from '@tanstack/react-query'
+import { accessToken, apiOrigin, credentials, forgetSession } from './auth'
 export const cache = new QueryClient({
   defaultOptions: {
     queries: { retry: false, staleTime: 30000, refetchOnWindowFocus: false, gcTime: 120000 },
@@ -32,14 +33,16 @@ export async function request<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const account = cache.getQueryData<Session>(['profile'])?.account
-  const r = await fetch('/api/v1/' + path, {
+  const token = await accessToken()
+  const r = await fetch(apiOrigin + '/api/v1/' + path, {
     method,
-    credentials: 'same-origin',
+    credentials,
     redirect: 'error',
     cache: 'no-store',
     signal,
     headers: {
       'X-JobTracker': '1',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
       ...(account ? { 'X-Workspace': account } : {}),
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...extra,
@@ -47,6 +50,7 @@ export async function request<T>(
     body: body ? JSON.stringify(body) : undefined,
   })
   if (r.status === 401 && account) {
+    void forgetSession()
     cache.clear()
     window.dispatchEvent(new Event('signed-out'))
   }

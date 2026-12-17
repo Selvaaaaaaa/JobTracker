@@ -12,5 +12,5 @@
     "types": ["node", "vite/client"],
     "allowImportingTsExtensions": true
   },
-  "include": ["client/src", "shared", "functions/jobtracker_api/src", "tests", "*.ts"]
+  "include": ["client/src", "shared", "backend/src", "local", "tests", "*.ts"]
 }

@@ -19,9 +19,25 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci
-      - run: npm ci --prefix functions/jobtracker_api
       - run: npm audit --audit-level=high
-      - run: npm audit --prefix functions/jobtracker_api --audit-level=high
       - run: npm run verify
+      - run: pipx install aws-sam-cli==1.174.1
+      - run: npm run validate:infra
+        env:
+          SAM_CLI_TELEMETRY: '0'
+          AWS_EC2_METADATA_DISABLED: 'true'
+      - run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait dynamodb
+          for attempt in {1..30}; do
+            if (echo > /dev/tcp/127.0.0.1/8765) 2>/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - run: npx vitest run tests/local.integration.test.ts
+        env:
+          JOBTRACKER_TEST_DYNAMODB: '1'
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+      - if: always()
+        run: docker compose down

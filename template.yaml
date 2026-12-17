@@ -1,0 +1,238 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: JobTracker private workspace API
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [development, production]
+  FrontendOrigin:
+    Type: String
+    AllowedPattern: 'https://[a-z0-9]+[a-z0-9.-]*\.[a-z]{2,}'
+    ConstraintDescription: An HTTPS origin without a path or trailing slash
+  AuthDomainPrefix:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
+Conditions:
+  IsProduction: !Equals [!Ref Environment, production]
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub 'jobtracker-${Environment}'
+      UserPoolTier: LITE
+      DeletionProtection: !If [IsProduction, ACTIVE, INACTIVE]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: [email]
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 2
+      UserPoolTags:
+        Application: JobTracker
+        Environment: !Ref Environment
+  AuthDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref AuthDomainPrefix
+      UserPoolId: !Ref UserPool
+      ManagedLoginVersion: 1
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub 'jobtracker-${Environment}-browser'
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      CallbackURLs: [!Sub '${FrontendOrigin}/app/']
+      LogoutURLs: [!Sub '${FrontendOrigin}/app/']
+      AccessTokenValidity: 5
+      IdTokenValidity: 5
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: hours
+  WorkspaceTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      DeletionProtectionEnabled: !If [IsProduction, true, false]
+      Tags:
+        - Key: Application
+          Value: JobTracker
+        - Key: Environment
+          Value: !Ref Environment
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/jobtracker/${Environment}/http'
+      RetentionInDays: 7
+      Tags:
+        - Key: Application
+          Value: JobTracker
+        - Key: Environment
+          Value: !Ref Environment
+  LambdaLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/jobtracker/${Environment}/lambda'
+      RetentionInDays: 7
+      Tags:
+        - Key: Application
+          Value: JobTracker
+        - Key: Environment
+          Value: !Ref Environment
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: JobTrackerRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt LambdaLogs.Arn
+              - Effect: Allow
+                Action:
+                  [
+                    dynamodb:GetItem,
+                    dynamodb:Query,
+                    dynamodb:PutItem,
+                    dynamodb:DeleteItem,
+                    dynamodb:ConditionCheckItem,
+                  ]
+                Resource: !GetAtt WorkspaceTable.Arn
+                Condition:
+                  'ForAllValues:StringLike':
+                    dynamodb:LeadingKeys: ['USER#*', 'NAME#*', 'SESSION#*']
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [cognito-idp:AdminGetUser, cognito-idp:AdminDeleteUser]
+                Resource: !GetAtt UserPool.Arn
+      Tags:
+        - Key: Application
+          Value: JobTracker
+        - Key: Environment
+          Value: !Ref Environment
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !GetAtt UserPool.ProviderURL
+              audience: [!Ref UserPoolClient]
+            AuthorizationScopes: [openid]
+      CorsConfiguration:
+        AllowOrigins: [!Ref FrontendOrigin]
+        AllowHeaders:
+          [Authorization, Content-Type, If-Match, Idempotency-Key, X-JobTracker, X-Workspace]
+        AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
+        MaxAge: 300
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 5
+        ThrottlingRateLimit: 2
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiLogs.Arn
+        Format: '{"requestId":"$context.requestId","status":"$context.status","latency":"$context.responseLatency","bytes":"$context.responseLength"}'
+      Tags:
+        Application: JobTracker
+        Environment: !Ref Environment
+  Application:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/
+      Handler: index.handler
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Role: !GetAtt ApiRole.Arn
+      MemorySize: 256
+      Timeout: 15
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: WARN
+        SystemLogLevel: WARN
+        LogGroup: !Ref LambdaLogs
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref WorkspaceTable
+          USER_POOL_ID: !Ref UserPool
+          USER_POOL_CLIENT_ID: !Ref UserPoolClient
+          JOBTRACKER_ORIGIN: !Ref FrontendOrigin
+      Events:
+        PrivateApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/{proxy+}
+            Method: ANY
+            PayloadFormatVersion: '2.0'
+      Tags:
+        Application: JobTracker
+        Environment: !Ref Environment
+Outputs:
+  ApiOrigin:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  CognitoIssuer:
+    Value: !GetAtt UserPool.ProviderURL
+  CognitoDomain:
+    Value: !Sub 'https://${AuthDomain}.auth.${AWS::Region}.amazoncognito.com'
+  CognitoClientId:
+    Value: !Ref UserPoolClient
+  CognitoPoolId:
+    Value: !Ref UserPool

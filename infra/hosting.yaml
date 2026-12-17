@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: JobTracker static website and manual Amplify deployments
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [development, production]
+Conditions:
+  IsProduction: !Equals [!Ref Environment, production]
+Resources:
+  Hosting:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Sub 'jobtracker-${Environment}'
+      Platform: WEB
+      EnableBranchAutoDeletion: false
+      CustomRules:
+        - Source: /
+          Target: /app/
+          Status: '302'
+      CustomHeaders: !Sub |
+        customHeaders:
+          - pattern: '**'
+            headers:
+              - key: Strict-Transport-Security
+                value: 'max-age=31536000'
+              - key: Referrer-Policy
+                value: no-referrer
+              - key: X-Content-Type-Options
+                value: nosniff
+              - key: X-Frame-Options
+                value: DENY
+              - key: Content-Security-Policy
+                value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self' https://*.execute-api.${AWS::Region}.${AWS::URLSuffix} https://*.auth.${AWS::Region}.amazoncognito.com https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}"
+      Tags:
+        - Key: Application
+          Value: JobTracker
+        - Key: Environment
+          Value: !Ref Environment
+  SiteBranch:
+    Type: AWS::Amplify::Branch
+    Properties:
+      AppId: !GetAtt Hosting.AppId
+      BranchName: !Ref Environment
+      Stage: !If [IsProduction, PRODUCTION, DEVELOPMENT]
+      EnableAutoBuild: false
+Outputs:
+  AmplifyAppId:
+    Value: !GetAtt Hosting.AppId
+  FrontendOrigin:
+    Value: !Sub 'https://${Environment}.${Hosting.DefaultDomain}'

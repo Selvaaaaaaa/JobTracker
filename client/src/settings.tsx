@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Download, ShieldCheck } from 'lucide-react'
 import { profile, type Session, type Profile } from '../../shared/model'
 import { Button, Theme, Modal, Notify, cache, message, request, useSession } from './ui'
+import { passwordForm, resetDelivery } from './auth'
 export function ProfileForm() {
   const s = useSession()
   const notify = useContext(Notify)
@@ -61,12 +62,72 @@ export function ProfileForm() {
     </form>
   )
 }
-export function Settings({ logout, legal }: { logout: ReactNode; legal: ReactNode }) {
+export function AccountDeletion({
+  pending = false,
+  onSignOut,
+}: {
+  pending?: boolean
+  onSignOut: () => void
+}) {
+  const s = useSession()
+  const [busy, wait] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <form
+      className="stack"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const confirm = new FormData(e.currentTarget).get('confirm')
+        if (confirm !== s.email) {
+          setError('Enter your account email.')
+          return
+        }
+        wait(true)
+        setError('')
+        try {
+          await request('account', 'DELETE', { confirm })
+          onSignOut()
+        } catch (cause) {
+          setError(message(cause))
+        } finally {
+          wait(false)
+        }
+      }}
+    >
+      <p>
+        {pending
+          ? 'Confirm your email to resume cleanup.'
+          : 'This permanently removes your profile, applications and history. Export a copy first.'}
+      </p>
+      <p>Deletion requires a sign-in within the last five minutes.</p>
+      <label>
+        Confirm your email
+        <input type="email" name="confirm" required autoComplete="email" />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <Button variant="outline" type="button" disabled={busy} onClick={onSignOut}>
+        Sign out and verify again
+      </Button>
+      <Button variant="danger" disabled={busy}>
+        {pending ? 'Resume deletion' : 'Delete my account'}
+      </Button>
+    </form>
+  )
+}
+export function Settings({
+  logout,
+  legal,
+  onSignOut,
+}: {
+  logout: ReactNode
+  legal: ReactNode
+  onSignOut: () => void
+}) {
   const [modal, open] = useState(false),
     [busy, wait] = useState(false),
     [error, setError] = useState('')
-  const s = useSession(),
-    notify = useContext(Notify)
+  const [resetSent, setResetSent] = useState(false)
+  const notify = useContext(Notify)
   async function run(fn: () => Promise<void>) {
     wait(true)
     setError('')
@@ -96,19 +157,63 @@ export function Settings({ logout, legal }: { logout: ReactNode; legal: ReactNod
           </section>
           <section className="panel stack">
             <h2>Account security</h2>
-            <p>Get a secure password reset link by email.</p>
+            <p>
+              {passwordForm
+                ? 'Receive a code in the local development mailbox.'
+                : 'Receive a verification code by email.'}
+            </p>
             <Button
               variant="outline"
               disabled={busy}
               onClick={() =>
                 run(async () => {
                   await request('password-reset', 'POST', {})
-                  notify('Check your email for a reset link.')
+                  setResetSent(true)
+                  notify(resetDelivery)
                 })
               }
             >
-              <ShieldCheck /> Reset password
+              <ShieldCheck /> {resetSent ? 'Send a new code' : 'Reset password'}
             </Button>
+            {resetSent && (
+              <form
+                className="stack"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const data = new FormData(event.currentTarget)
+                  void run(async () => {
+                    await request('password-reset', 'POST', {
+                      code: data.get('code'),
+                      password: data.get('password'),
+                    })
+                    onSignOut()
+                  })
+                }}
+              >
+                <label>
+                  Verification code
+                  <input
+                    name="code"
+                    required
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    autoComplete="one-time-code"
+                  />
+                </label>
+                <label>
+                  New password
+                  <input
+                    type="password"
+                    name="password"
+                    required
+                    minLength={12}
+                    maxLength={256}
+                    autoComplete="new-password"
+                  />
+                </label>
+                <Button disabled={busy}>Update password</Button>
+              </form>
+            )}
           </section>
           <section className="panel stack">
             <h2>Data and privacy</h2>
@@ -154,34 +259,7 @@ export function Settings({ logout, legal }: { logout: ReactNode; legal: ReactNod
             }
           }}
         >
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const confirm = new FormData(e.currentTarget).get('confirm')
-              void run(async () => {
-                if (confirm !== s.email) {
-                  setError('Enter your account email.')
-                  return
-                }
-                await request('account', 'DELETE', { confirm })
-                window.dispatchEvent(new Event('signed-out'))
-              })
-            }}
-          >
-            <p>
-              This permanently removes your profile, applications and history. Export a copy first.
-              A fresh verified sign-in is required.
-            </p>
-            <label>
-              Confirm your email
-              <input type="email" name="confirm" required />
-            </label>
-            {error && <p role="alert">{error}</p>}
-            <Button variant="danger" disabled={busy}>
-              Delete my account
-            </Button>
-          </form>
+          <AccountDeletion onSignOut={onSignOut} />
         </Modal>
       )}
     </>

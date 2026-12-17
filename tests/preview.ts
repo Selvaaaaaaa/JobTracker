@@ -1,14 +1,14 @@
 import { resolve } from 'node:path'
 import { defineConfig, mergeConfig } from 'vite'
-import config from '../vite.config'
-import { api } from '../functions/jobtracker_api/src/http'
-import { memory } from './memory'
+import config from '../vite.config.ts'
+import { api } from '../backend/src/http.ts'
+import { memory } from './memory.ts'
 const origin = 'http://127.0.0.1:5174'
 const handle = api(memory(), origin)
 export default mergeConfig(
   config,
   defineConfig({
-    resolve: { alias: { '@zcatalyst/auth/web': resolve('tests/local-auth.ts') } },
+    resolve: { alias: [{ find: /^\.\/auth$/, replacement: resolve('tests/local-auth.ts') }] },
     server: { host: '127.0.0.1', port: 5174, strictPort: true, cors: false },
     plugins: [
       {

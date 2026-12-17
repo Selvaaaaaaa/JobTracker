@@ -1,9 +1,11 @@
 .env
 .env.*
 !.env.example
+.local-archive/
+.local-data/
+.aws-sam/
 .catalystrc
-.catalyst/
-catalyst-debug*.log
+.aws/
 *.log
 *.key
 *.pem

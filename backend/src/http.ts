@@ -1,4 +1,5 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders } from 'node:http'
+import type { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -9,17 +10,27 @@ import {
   today,
   initial,
   type Application,
-} from '../../../shared/model'
-import { dashboard, list, metrics } from '../../../shared/metrics'
-import { Failure, missing, Workspace, type Identity } from './store'
+} from '../../shared/model.ts'
+import { dashboard, list, metrics } from '../../shared/metrics.ts'
+import { Failure, missing, Workspace, type Identity } from './store.ts'
 
-type Authenticate = (req: IncomingMessage) => Promise<Identity>
+export type ApiRequest = Pick<Readable, 'setEncoding' | typeof Symbol.asyncIterator> & {
+  method?: string
+  url?: string
+  headers: IncomingHttpHeaders
+}
+type ApiResponse = {
+  setHeader(name: string, value: string): void
+  writeHead(status: number, headers: Record<string, string>): void
+  end(body: string): void
+}
+export type Authenticate = (req: ApiRequest) => Promise<Identity>
 function parse<T extends z.ZodType>(schema: T, input: unknown) {
   const result = schema.safeParse(input)
   if (!result.success) throw new Failure(422, 'Check the submitted fields.')
   return result.data
 }
-async function json(req: IncomingMessage) {
+export async function json(req: ApiRequest) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json')
     throw new Failure(415, 'Expected JSON.')
   let body = ''
@@ -34,8 +45,11 @@ async function json(req: IncomingMessage) {
     throw new Failure(400, 'Invalid JSON.')
   }
 }
-export function csv(records: Application[]) {
-  const keys = [...Object.keys(entry.shape), 'created', 'updated'] as (keyof Application)[]
+export function csv(records: Omit<Application, 'history'>[]) {
+  const keys = [...Object.keys(entry.shape), 'created', 'updated'] as (keyof Omit<
+    Application,
+    'history'
+  >)[]
   const cell = (v: string) =>
     '"' +
     (/^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－])/u.test(v) ? "'" : '') +
@@ -56,7 +70,7 @@ function validateRange({ start, end }: z.infer<typeof range>) {
   if (end && start > end) throw new Failure(422, 'Check the date range.')
 }
 export function api(authenticate: Authenticate, origin: string) {
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  return async (req: ApiRequest, res: ApiResponse) => {
     res.setHeader('Cache-Control', 'private, no-store, max-age=0')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
@@ -75,15 +89,17 @@ export function api(authenticate: Authenticate, origin: string) {
       )
         throw new Failure(403, 'Request denied.')
       const identity = await authenticate(req)
-      if (!/^\d{1,25}$/.test(identity.user)) throw new Failure(401, 'Sign in required.')
+      if (!z.uuid().safeParse(identity.user).success) throw new Failure(401, 'Sign in required.')
       const account = createHash('sha256')
         .update('jobtracker:' + identity.user)
         .digest('hex')
       const store = new Workspace(identity.db)
-      const path = (req.url ?? '')
-        .replace(/^\/server\/jobtracker_api(?=\/)/, '')
-        .replace(/^\/api\/v1(?=\/)/, '')
+      const path = (req.url ?? '').replace(/^\/api\/v1(?=\/)/, '')
       if (path.includes('?')) throw new Failure(400, 'Unexpected parameters.')
+      if (path === '/logout' && method === 'POST') {
+        await identity.logout()
+        return send({ ok: true })
+      }
       if (!(method === 'GET' && path === '/profile') && req.headers['x-workspace'] !== account)
         throw new Failure(401, 'Workspace changed. Sign in again.')
       if (path === '/account' && method === 'DELETE') {
@@ -94,9 +110,17 @@ export function api(authenticate: Authenticate, origin: string) {
         await store.erase(identity.deleteVerified)
         return send({ deleted: true })
       }
-      const p = await store.getProfile()
+      const state = await identity.db.profile()
+      const p = state && !state.deleting ? state.profile : null
+      if (method === 'GET' && path === '/profile')
+        return send({
+          email: identity.email,
+          profile: p,
+          account,
+          deleting: state?.deleting === true,
+        })
+      if (state?.deleting) throw new Failure(403, 'Account deletion in progress.')
       if (path === '/profile') {
-        if (method === 'GET') return send({ email: identity.email, profile: p, account })
         if (method === 'POST' || method === 'PATCH') {
           const data = parse(profile, await json(req))
           await store.saveProfile(data, method === 'POST')
@@ -106,13 +130,24 @@ export function api(authenticate: Authenticate, origin: string) {
           )
         }
       }
+      if (path === '/password-reset' && method === 'POST') {
+        const data = parse(
+          z.union([
+            z.strictObject({
+              code: z.string().regex(/^\d{6}$/),
+              password: z.string().min(12).max(256),
+            }),
+            z.strictObject({}),
+          ]),
+          await json(req),
+        )
+        await identity.reset(
+          data.code && data.password ? { code: data.code, password: data.password } : undefined,
+        )
+        return send({ ok: true })
+      }
       if (!p) throw new Failure(403, 'Complete your profile.')
       const day = today(p.timeZone)
-      if (path === '/password-reset' && method === 'POST') {
-        parse(z.strictObject({}), await json(req))
-        await identity.reset()
-        return send({ sent: true })
-      }
       if (path === '/applications' && method === 'POST') {
         const data = parse(entry, await json(req))
         const key = parse(z.uuidv4(), req.headers['idempotency-key'])
@@ -128,7 +163,14 @@ export function api(authenticate: Authenticate, origin: string) {
           return send(action ? app.history : app)
         }
         if (action !== '/history' && (method === 'PATCH' || (!action && method === 'DELETE'))) {
-          const expected = parse(z.coerce.number().int().positive(), req.headers['if-match'])
+          const expected = parse(
+            z.coerce
+              .number()
+              .int()
+              .positive()
+              .max(Number.MAX_SAFE_INTEGER - 1),
+            req.headers['if-match'],
+          )
           if (method === 'DELETE') {
             await store.delete(id, expected)
             return send({ deleted: true })

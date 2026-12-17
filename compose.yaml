@@ -1,0 +1,12 @@
+services:
+  dynamodb:
+    build:
+      context: ./local
+      dockerfile: DynamoDB.Dockerfile
+    command: ['-jar', 'DynamoDBLocal.jar', '-sharedDb', '-dbPath', './data', '-disableTelemetry']
+    ports:
+      - '127.0.0.1:8765:8000'
+    volumes:
+      - dynamodb-data:/home/dynamodblocal/data
+volumes:
+  dynamodb-data:

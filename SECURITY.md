@@ -1,21 +1,23 @@
 # Security
 
-Report an issue privately to the repository owner. Exclude tokens, private records, cookies and screenshots containing user information from public issues.
+Report issues privately to the repository owner. Keep authentication data, private records and screenshots out of public issues and application logs.
 
-## Boundary
+## Local
 
-Only Catalyst Authentication handles passwords. The Advanced I/O entry point requests user scope first, checks active and confirmed status and the App User role, then scopes a request-specific database adapter to that verified ID. The workspace fingerprint detects account switches. It grants no authority. Never add a shared admin credential to a client, authorize by username, or enable direct App User table access.
+The app and emulator listen on loopback. Local endpoints verify the Host and mutation Origin. There is no public signup. The two fictional accounts receive random starter passwords. Their database stores salted scrypt hashes. A starter password copy and development reset codes are kept in the ignored local directory. Local sessions use random opaque HttpOnly SameSite cookies and expire after one hour. Password changes revoke that account's local sessions. The browser clears private caches on sign-out, session failure and account switching. Production builds use separate auth and entry points, with a bundle check for local secrets, handlers and fixtures.
 
-API calls require a custom header. Writes require the exact configured HTTPS origin, and JSON endpoints reject other content types. Keep cross-origin access disabled. Inspect actual gateway headers and test the direct function route before launch. Error handling must not include raw exceptions, URLs with private search terms, bodies, notes, tokens or recruiter information. A CSV export leaves the managed workspace and must be handled as private.
+## AWS
 
-## Release gates
+Cognito manages email/password credentials and recovery. The API uses Cognito access tokens issued by a public PKCE app client. API Gateway checks issuer, audience and scope. Lambda independently verifies signature, expiry, token type and client ID before checking the current Cognito user's state and verified email. The frontend keeps tokens in memory and the PKCE transaction in session storage. Workspace cache keys and a request fingerprint detect account switches. Only the verified Cognito `sub` selects the table partition.
 
-- Confirm that App Users cannot read or write either table directly, including through ZCQL. Test ordinary users, unconfirmed users, anonymous calls, stale sessions and account switching.
-- Repeat tests/api.test.ts and tests/workspace.spec.ts against a controlled Development deployment with independent test logins. Check each record, change, history, analytics, dashboard, export, profile, mass assignment, malicious parameters, direct route and cached screen. Verify access restrictions on failed requests and every page of results.
-- Prove encrypted column round trips, duplicate revision rejection, simultaneous writes, partial deletion recovery, throttling, quota exhaustion behavior, session revocation and log redaction. Verify a current clean dependency scan.
-- Account deletion currently fails closed on Catalyst. Only tests/memory.ts supplies simulated recent verification. Do not enable a destructive adapter until there is provider-backed step-up proof, write exclusion during erasure and a recoverable cleanup process covering identity, database, backups and retry failures. A typed email alone is insufficient.
-- Review provisional privacy and terms text with the owner before collecting real data. Validate retention, deletion and restore procedures.
+IAM limits the Lambda to its table, its pool's user lookup and deletion, and its log group. The application role resolves owner partitions inside Lambda. Clients receive no IAM credentials or direct table access. Logout revokes the Cognito refresh token where available and records the token family's revocation in DynamoDB. Short access-token lifetime limits exposure if a logout request fails.
+
+Workspace writes require origin validation, an active profile and conditional writes. Status snapshots and history commit together. Account deletion requires a recent authentication time and email confirmation. It locks the workspace and releases the username before deleting application and history data. Then it removes the identity. An interrupted cleanup can resume through the account screen. Content-free lock records are retained to prevent stale writes.
+
+## Before live use
+
+Validate the deployed route and IAM policy with two invited fictional accounts. Test anonymous requests, wrong client and issuer, unverified users, direct function invocation, cross-account data access, auth expiry and logout, concurrency, account cleanup, CORS and quota handling. Inspect logs for personal fields. Validate the retention and restore policy before collecting real records. Local mock, browser and emulator tests establish local behavior.
 
 ## Incident response
 
-Restrict affected routes, revoke compromised tokens, stop further writes if integrity is uncertain and notify the owner privately. Use redacted timestamps and request metadata to investigate. Preserve only authorized evidence. Re-run isolation checks and review the fix before restoring access.
+Restrict access, revoke affected sessions, preserve redacted evidence, and rerun relevant isolation and recovery checks before reopening access.

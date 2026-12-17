@@ -1,0 +1,48 @@
+name: Deploy approved JobTracker commit to AWS
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Protected GitHub environment
+        type: choice
+        options: [development, production]
+        required: true
+permissions:
+  contents: read
+concurrency: jobtracker-aws-release
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/verify.yml
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TARGET: ${{ inputs.target }}
+      AWS_REGION: ap-south-1
+      AWS_ROLE_ARN: ${{ vars.AWS_OIDC_ROLE_ARN }}
+      AWS_EXPECTED_ACCOUNT_ID: ${{ vars.AWS_EXPECTED_ACCOUNT_ID }}
+      JOBTRACKER_CFN_ROLE: ${{ vars.JOBTRACKER_CFN_ROLE }}
+      JOBTRACKER_ARTIFACT_BUCKET: ${{ vars.JOBTRACKER_ARTIFACT_BUCKET }}
+      JOBTRACKER_AUTH_PREFIX: ${{ vars.JOBTRACKER_AUTH_PREFIX }}
+      JOBTRACKER_APPROVED_SHA: ${{ vars.JOBTRACKER_APPROVED_SHA }}
+      SAM_CLI_TELEMETRY: '0'
+      AWS_EC2_METADATA_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - run: pipx install aws-sam-cli==1.174.1
+      - name: Deploy through approved AWS OIDC role
+        run: bash scripts/deploy-aws.sh

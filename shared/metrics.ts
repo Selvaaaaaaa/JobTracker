@@ -1,8 +1,13 @@
-import { type Application as App, type Search, active, summary, upcoming, statuses } from './model'
-const offered = (a: App) =>
-  a.history.some((e) => ['Offer Accepted', 'Offer Received', 'Offer Declined'].includes(e.to))
-const interviewed = (a: App) =>
-  a.history.some((e) => ['Interview Scheduled', 'Interview Completed'].includes(e.to))
+import {
+  type ApplicationSnapshot as App,
+  type Search,
+  active,
+  summary,
+  upcoming,
+  statuses,
+} from './model.ts'
+const offered = (a: App) => a.milestones.offered
+const interviewed = (a: App) => a.milestones.interviewed
 const pending = (a: App) => ['Applied', 'Under Review', 'On Hold'].includes(a.status)
 export function list(all: App[], q: Search, day: string) {
   const filtered = all.filter((a) => {
