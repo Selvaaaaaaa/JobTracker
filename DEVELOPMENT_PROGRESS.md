@@ -24,6 +24,15 @@ Local-first Windows development. The hosting budget is ₹0. Creating AWS resour
 - Both SAM templates passed local lint. Docker Compose configuration and Bash deployment script syntax passed. The Windows app and DynamoDB Local 3.3.2 ran on loopback using Java. The dependency audit reported zero known vulnerabilities.
 - Cognito trigger timing, provider timestamp behavior, hosted recovery and logout, AWS IAM, DynamoDB provisioned throughput, native PITR, restore cutover and GitHub Actions still require live Development verification. No AWS resource changes were made.
 
+## Git release verification
+
+The AWS migration and release hardening are the contents of the public repository release from `codex/aws-migration` to `main`. AWS deployment is a separate operation. The Verify workflow runs on pushes to `main`; the deploy workflow is manual.
+
+- Reran the 34 unit and HTTP tests, including five DynamoDB integration tests, using a fresh loopback emulator. An initial run against an older long-running emulator timed out. Isolating the fixture and setting bounded request and suite timeouts made the release run repeatable. Four Playwright cases, the production builds, bundle safety and API denial checks passed.
+- Expanded ignore rules for generated starter credentials and database files outside their normal directory. Gitleaks and an independent Git-object audit found no secrets or private artifacts in the migration history. The only Catalyst references in the release tree describe its history, ignore its private config or document the separate cleanup plan.
+- Both SAM templates, Compose configuration and both workflows passed local validation. npm reported zero known dependency advisories.
+- GitHub's live verification result is tied to the release commit in [Actions](https://github.com/Selvaaaaaaa/JobTracker/actions).
+
 ## Budget, expiry and next steps
 
 1. Keep using `npm run dev` with Docker or `npm run dev -- --java` on this Windows checkout. The local app is available at `http://127.0.0.1:5174/app/`.

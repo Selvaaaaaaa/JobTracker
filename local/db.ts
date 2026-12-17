@@ -15,15 +15,15 @@ import {
 export const localTable = 'JobTrackerLocal'
 export const localControl = 'JobTrackerLocalControl'
 export const localOrigin = 'http://127.0.0.1:5174'
-const endpoint = 'http://127.0.0.1:8765'
-
-export function localClient() {
+export function localClient(port = 8765) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535)
+    throw new Error('Invalid local DynamoDB port.')
   const raw = new DynamoDBClient({
-    endpoint,
+    endpoint: 'http://127.0.0.1:' + port,
     region: 'ap-south-1',
     credentials: { accessKeyId: 'DynamoLocal', secretAccessKey: 'DynamoLocal' },
     maxAttempts: 1,
-    requestHandler: { requestTimeout: 3000, connectionTimeout: 1000 },
+    requestHandler: { requestTimeout: 4000, connectionTimeout: 1000, throwOnRequestTimeout: true },
   })
   return { raw, document: DynamoDBDocumentClient.from(raw) }
 }

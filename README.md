@@ -36,9 +36,11 @@ This mode stores its separate database under `.local-data/dynamodb`. If the chec
 
 - `npm run verify` runs lint, formatting, Vitest, TypeScript, both production builds and the compiled API rejection matrix.
 - `npm run e2e` runs browser regressions against the isolated fixture server on port 5175. The persistent app can keep running on port 5174.
-- With DynamoDB Local on port 8765, set `$env:JOBTRACKER_TEST_DYNAMODB='1'` and run `npm exec -- vitest run tests/local.integration.test.ts`. These tests create and remove a separate synthetic table.
+- With DynamoDB Local on port 8765, set `$env:JOBTRACKER_TEST_DYNAMODB='1'` and run `npm exec -- vitest run tests/local.integration.test.ts`. Set `JOBTRACKER_TEST_DYNAMODB_PORT` to use a separate loopback emulator. The tests create and remove their own synthetic tables.
 - To check browser persistence on the running local app, run `npm exec -- playwright test --config playwright.local.config.ts`. Restart the app and database, set `$env:JOBTRACKER_PERSISTENCE_PHASE='after'` and rerun the same command. The second pass verifies and removes its synthetic record.
 - `npm run validate:infra` lints both SAM templates. `npm audit --audit-level=high` checks the locked dependencies.
+
+GitHub runs the Verify workflow on pushes to `main` and pull requests. The AWS deployment workflow requires manual dispatch and separate approval. See [GitHub Actions](https://github.com/Selvaaaaaaa/JobTracker/actions) for the result on each commit. Live AWS Development verification remains a separate release step.
 
 ## Code map
 

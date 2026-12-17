@@ -15,11 +15,11 @@ import { blank, initial } from '../shared/model'
 
 const enabled = process.env.JOBTRACKER_TEST_DYNAMODB === '1'
 
-describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
+describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', { timeout: 15_000 }, () => {
   const table = 'JobTrackerTest' + randomUUID().replaceAll('-', '')
   const control = table + 'Control'
   const candidate = table + 'Restored'
-  const { raw, document } = localClient()
+  const { raw, document } = localClient(Number(process.env.JOBTRACKER_TEST_DYNAMODB_PORT ?? '8765'))
   const a = { email: 'integration-a@example.test', id: randomUUID(), password: randomUUID() }
   const b = { email: 'integration-b@example.test', id: randomUUID(), password: randomUUID() }
   const recordId = randomUUID()

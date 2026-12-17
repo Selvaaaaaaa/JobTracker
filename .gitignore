@@ -5,7 +5,17 @@
 .local-data/
 .aws-sam/
 .catalystrc
+.catalyst/
 .aws/
+starter-accounts.json
+*.reset.json
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
 *.log
 *.key
 *.pem
