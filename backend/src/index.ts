@@ -8,7 +8,8 @@ import type {
 import { CognitoJwtVerifier } from 'aws-jwt-verify'
 import { Readable } from 'node:stream'
 import { authenticate } from './auth'
-import { dynamo, sessionRevocations } from './dynamo'
+import { dynamo } from './dynamo'
+import { sessionRevocations } from './session'
 import { api, type Authenticate } from './http'
 
 export function gateway(auth: Authenticate, origin: string) {
@@ -59,11 +60,14 @@ export function gateway(auth: Authenticate, origin: string) {
 }
 
 function configure() {
-  const { USER_POOL_ID, USER_POOL_CLIENT_ID, TABLE_NAME, JOBTRACKER_ORIGIN } = process.env
+  const { USER_POOL_ID, USER_POOL_CLIENT_ID, TABLE_NAME, CONTROL_TABLE_NAME, JOBTRACKER_ORIGIN } =
+    process.env
   if (
     !USER_POOL_ID ||
     !USER_POOL_CLIENT_ID ||
     !TABLE_NAME ||
+    !CONTROL_TABLE_NAME ||
+    TABLE_NAME === CONTROL_TABLE_NAME ||
     !JOBTRACKER_ORIGIN?.startsWith('https://')
   )
     throw new Error('Invalid runtime configuration')
@@ -73,15 +77,20 @@ function configure() {
     tokenUse: 'access',
   })
   const cognito = new CognitoIdentityProviderClient({ maxAttempts: 2 })
-  const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ maxAttempts: 2 }))
+  const ddb = DynamoDBDocumentClient.from(
+    new DynamoDBClient({
+      maxAttempts: 1,
+      requestHandler: { connectionTimeout: 900, requestTimeout: 2000 },
+    }),
+  )
   return gateway(
     authenticate(
       (token) => verifier.verify(token),
       cognito,
       USER_POOL_CLIENT_ID,
       USER_POOL_ID,
-      (sub) => dynamo(ddb, TABLE_NAME, sub),
-      sessionRevocations(ddb, TABLE_NAME),
+      (sub) => dynamo(ddb, TABLE_NAME, CONTROL_TABLE_NAME, sub),
+      sessionRevocations(ddb, CONTROL_TABLE_NAME),
     ),
     JOBTRACKER_ORIGIN,
   )

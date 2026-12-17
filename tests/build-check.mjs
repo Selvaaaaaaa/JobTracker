@@ -18,6 +18,7 @@ env.JOBTRACKER_ORIGIN = 'https://example.test'
 env.USER_POOL_ID = 'ap-south-1_example'
 env.USER_POOL_CLIENT_ID = 'testclient'
 env.TABLE_NAME = 'unused-test-table'
+env.CONTROL_TABLE_NAME = 'unused-control-table'
 const { handler } = createRequire(import.meta.url)('../backend/dist/index.cjs')
 {
   const item = '/applications/00000000-0000-4000-8000-000000000001'
@@ -31,6 +32,8 @@ const { handler } = createRequire(import.meta.url)('../backend/dist/index.cjs')
     ['/dashboard', 'GET'],
     ['/analytics', 'GET POST'],
     ['/export', 'GET'],
+    ['/export/page', 'POST'],
+    ['/cleanup', 'POST'],
     ['/password-reset', 'POST'],
     ['/account', 'DELETE'],
     ['/logout', 'POST'],

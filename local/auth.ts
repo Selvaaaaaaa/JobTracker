@@ -14,7 +14,7 @@ import {
   passwordMatches,
   privateDirectory,
 } from './credentials.ts'
-import { localOrigin, localTable } from './db.ts'
+import { localControl, localOrigin, localTable } from './db.ts'
 
 const cookie = 'jobtracker_local'
 const unauthorized = () => new Failure(401, 'Check your email and password, then try again.')
@@ -34,6 +34,7 @@ export function localHttp(
   table = localTable,
   now = Date.now,
   ttlSeconds = 3600,
+  control = localControl,
 ) {
   const sessions = new Map<string, Session>()
   const challenges = new Map<string, Challenge>()
@@ -65,7 +66,7 @@ export function localHttp(
     return {
       user: id,
       email,
-      db: dynamo(client, table, id),
+      db: dynamo(client, table, control, id),
       logout: async () => {
         sessions.delete(key)
       },

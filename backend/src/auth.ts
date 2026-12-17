@@ -10,6 +10,7 @@ import {
 import type { CognitoAccessTokenPayload } from 'aws-jwt-verify/jwt-model'
 import { z } from 'zod'
 import type { Authenticate } from './http'
+import type { Sessions } from './session'
 import { type Db, Failure } from './store'
 
 export function authenticate(
@@ -18,7 +19,7 @@ export function authenticate(
   clientId: string,
   poolId: string,
   database: (sub: string) => Db,
-  sessions: { revoked: (id: string) => Promise<boolean>; revoke: (id: string) => Promise<void> },
+  sessions: Sessions,
 ): Authenticate {
   return async ({ headers }) => {
     const match = headers.authorization?.match(/^Bearer ([\w.-]+)$/i)
@@ -29,9 +30,13 @@ export function authenticate(
       throw denied
     })
     const family = z.uuid().safeParse(claims.origin_jti)
+    const now = Math.floor(Date.now() / 1000)
     if (
       !z.uuid().safeParse(claims.sub).success ||
       !family.success ||
+      !Number.isSafeInteger(claims.auth_time) ||
+      claims.auth_time <= 0 ||
+      claims.auth_time > now ||
       !claims.scope.split(' ').includes('openid')
     )
       throw denied
@@ -45,15 +50,20 @@ export function authenticate(
     const attrs = Object.fromEntries(
       (user.UserAttributes ?? []).map(({ Name, Value }) => [Name, Value]),
     )
+    const modified = Math.floor((user.UserLastModifiedDate?.getTime() ?? NaN) / 1000)
     if (
       !user.Enabled ||
       user.UserStatus !== 'CONFIRMED' ||
       attrs.sub !== claims.sub ||
+      !Number.isFinite(modified) ||
+      claims.auth_time <= modified ||
       attrs.email_verified !== 'true' ||
       !attrs.email
     )
       throw denied
-    const authAge = Math.floor(Date.now() / 1000) - claims.auth_time
+    // Check again after the provider read to narrow the reset/authentication race.
+    if (claims.auth_time <= (await sessions.cutoff(claims.sub))) throw denied
+    const authAge = now - claims.auth_time
     return {
       user: claims.sub,
       email: attrs.email,
@@ -70,11 +80,23 @@ export function authenticate(
                 Password: confirmation.password,
               }),
             )
+            await sessions.revokeThrough(claims.sub, Math.floor(Date.now() / 1000))
           } else {
             await cognito.send(new ForgotPasswordCommand(base))
           }
         } catch (error) {
           const name = error instanceof Error ? error.name : ''
+          // Cognito may invoke its trigger after changing the password. Fence
+          // the account if a trigger failure left the provider outcome ambiguous.
+          if (
+            confirmation &&
+            [
+              'UnexpectedLambdaException',
+              'UserLambdaValidationException',
+              'InvalidLambdaResponseException',
+            ].includes(name)
+          )
+            await sessions.revokeThrough(claims.sub, Math.floor(Date.now() / 1000))
           if (
             [
               'CodeMismatchException',

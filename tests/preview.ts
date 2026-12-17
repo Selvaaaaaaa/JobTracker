@@ -3,13 +3,13 @@ import { defineConfig, mergeConfig } from 'vite'
 import config from '../vite.config.ts'
 import { api } from '../backend/src/http.ts'
 import { memory } from './memory.ts'
-const origin = 'http://127.0.0.1:5174'
+import { fixtureOrigin as origin, fixturePort } from './fixture-origin.ts'
 const handle = api(memory(), origin)
 export default mergeConfig(
   config,
   defineConfig({
     resolve: { alias: [{ find: /^\.\/auth$/, replacement: resolve('tests/local-auth.ts') }] },
-    server: { host: '127.0.0.1', port: 5174, strictPort: true, cors: false },
+    server: { host: '127.0.0.1', port: fixturePort, strictPort: true, cors: false },
     plugins: [
       {
         name: 'isolated-test-api',
@@ -21,7 +21,7 @@ export default mergeConfig(
         },
         configureServer(vite) {
           vite.middlewares.use((req, res, next) => {
-            if (req.headers.host !== '127.0.0.1:5174') {
+            if (req.headers.host !== new URL(origin).host) {
               res.writeHead(403).end()
               return
             }

@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+import { fixtureOrigin } from './tests/fixture-origin'
 export default defineConfig({
   testDir: 'tests',
   testMatch: '**/*.spec.ts',
@@ -7,7 +8,7 @@ export default defineConfig({
   timeout: 45000,
   reporter: 'list',
   use: {
-    baseURL: 'http://127.0.0.1:5174/app/',
+    baseURL: fixtureOrigin + '/app/',
     channel: process.env.CI ? 'chromium' : 'chrome',
     headless: true,
     actionTimeout: 6000,

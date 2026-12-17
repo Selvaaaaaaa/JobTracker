@@ -23,6 +23,17 @@ aws freetier get-account-plan-state --region us-east-1 |
 
 hosting_stack="jobtracker-$TARGET-hosting"
 backend_stack="jobtracker-$TARGET-api"
+existing_backend=$(aws cloudformation list-stacks \
+  --query "StackSummaries[?StackName=='$backend_stack' && StackStatus!='DELETE_COMPLETE'] | length(@)" --output text)
+expected_policy=$(jq -cS . infra/stack-policy.json)
+if [[ "$existing_backend" != 0 ]]; then
+  installed_policy=$(aws cloudformation get-stack-policy --stack-name "$backend_stack" \
+    --query StackPolicyBody --output text | jq -cS .)
+  if [[ "$installed_policy" != "$expected_policy" ]]; then
+    printf 'Review and install the approved stack policy before updating the data stack.\n' >&2
+    exit 1
+  fi
+fi
 output() {
   aws cloudformation describe-stacks --stack-name "$1" \
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
@@ -40,6 +51,9 @@ sam deploy --template-file template.yaml --stack-name "$backend_stack" \
   --role-arn "$JOBTRACKER_CFN_ROLE" --capabilities CAPABILITY_IAM \
   --parameter-overrides "Environment=$TARGET" "FrontendOrigin=$frontend" "AuthDomainPrefix=$JOBTRACKER_AUTH_PREFIX" \
   --no-fail-on-empty-changeset --no-confirm-changeset
+if [[ "$existing_backend" == 0 ]]; then
+  aws cloudformation set-stack-policy --stack-name "$backend_stack" --stack-policy-body file://infra/stack-policy.json
+fi
 
 VITE_API_ORIGIN=$(output "$backend_stack" ApiOrigin)
 VITE_COGNITO_ISSUER=$(output "$backend_stack" CognitoIssuer)

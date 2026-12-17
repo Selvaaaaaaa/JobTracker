@@ -62,9 +62,12 @@ export async function initializeSession() {
   await manager.signinRedirectCallback(url.href)
 }
 
-export const signIn: (email?: string, password?: string) => Promise<void> = () => {
+export const signIn: (email?: string, password?: string) => Promise<void> = async () => {
   if (!manager) throw new Error('Missing authentication configuration')
-  return manager.signinRedirect()
+  // A rejected account token may still have a Cognito hosted cookie. End
+  // that session before starting over so a reset cutoff cannot strand the UI.
+  if (await manager.getUser()) await signOut()
+  else await manager.signinRedirect()
 }
 
 export async function accessToken() {
@@ -80,21 +83,23 @@ export async function forgetSession() {
 export async function signOut() {
   if (!manager) return
   manager.stopSilentRenew()
-  const token = await accessToken()
-  const revoked = token
-    ? await Promise.allSettled([
-        fetch(apiOrigin + '/api/v1/logout', {
-          method: 'POST',
-          credentials,
-          redirect: 'error',
-          headers: { Authorization: 'Bearer ' + token, 'X-JobTracker': '1' },
-          signal: AbortSignal.timeout(6000),
-        }).then((response) => {
-          if (!response.ok && response.status !== 401) throw Error('Sign-out failed')
-        }),
-        manager.revokeTokens(['refresh_token']),
-      ])
-    : []
+  const user = await manager.getUser()
+  const token = user?.access_token
+  const tasks: Promise<unknown>[] = []
+  if (token && user && !user.expired)
+    tasks.push(
+      fetch(apiOrigin + '/api/v1/logout', {
+        method: 'POST',
+        credentials,
+        redirect: 'error',
+        headers: { Authorization: 'Bearer ' + token, 'X-JobTracker': '1' },
+        signal: AbortSignal.timeout(6000),
+      }).then((response) => {
+        if (!response.ok && response.status !== 401) throw Error('Sign-out failed')
+      }),
+    )
+  if (user?.refresh_token) tasks.push(manager.revokeTokens(['refresh_token']))
+  const revoked = await Promise.allSettled(tasks)
   await forgetSession()
   if (revoked.some((result) => result.status === 'rejected')) throw Error('Sign-out incomplete')
   window.location.replace(

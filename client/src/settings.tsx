@@ -223,7 +223,19 @@ export function Settings({
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  const blob = await request<Blob>('export')
+                  const parts: string[] = []
+                  let cursor: string | undefined
+                  do {
+                    const page: { text: string; cursor?: string } = await request(
+                      'export/page',
+                      'POST',
+                      cursor ? { cursor } : {},
+                    )
+                    if (page.cursor && page.cursor === cursor) throw Error('Export did not advance')
+                    parts.push(page.text)
+                    cursor = page.cursor
+                  } while (cursor)
+                  const blob = new Blob(parts, { type: 'text/csv;charset=utf-8' })
                   const a = document.createElement('a')
                   a.href = URL.createObjectURL(blob)
                   a.download = 'jobtracker.csv'

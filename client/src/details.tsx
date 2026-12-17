@@ -197,6 +197,7 @@ export default function Details() {
                 setError(message(e))
               } finally {
                 wait(false)
+                if (del) void cache.invalidateQueries({ queryKey: ['profile'] })
               }
             }}
           >

@@ -21,7 +21,18 @@ import {
   PanelLeft,
   ChevronDown,
 } from 'lucide-react'
-import { cache, request, Current, Notify, Theme, Loading, Problem, Button, ApiError } from './ui'
+import {
+  cache,
+  request,
+  Current,
+  Notify,
+  Theme,
+  Loading,
+  Problem,
+  Button,
+  ApiError,
+  message,
+} from './ui'
 import type { Session } from '../../shared/model'
 import { forgetSession, initializeSession, passwordForm, signIn, signOut } from './auth'
 const Settings = lazy(() => import('./settings').then((m) => ({ default: m.Settings })))
@@ -195,6 +206,7 @@ function Workspace() {
   const [notice, notify] = useState('')
   const [signedOut, setOut] = useState(false)
   const [warning, warn] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
   const loc = useLocation()
   const q = useQuery({
     queryKey: ['profile'],
@@ -229,6 +241,7 @@ function Workspace() {
         request<Session>('profile')
           .then((s) => {
             if (s.account !== old.account || (!old.deleting && s.deleting)) clearOtherTab()
+            else if (s.cleanupPending !== old.cleanupPending) cache.setQueryData(['profile'], s)
           })
           .catch(clear)
           .finally(() => {
@@ -358,6 +371,33 @@ function Workspace() {
                   {p.displayName[0].toUpperCase()}
                 </Link>
               </header>
+              {q.data.cleanupPending && (
+                <div className="panel stack mb-4">
+                  <p>A deleted application is hidden. Its history cleanup is pending.</p>
+                  <Button
+                    variant="outline"
+                    disabled={cleaning}
+                    onClick={async () => {
+                      setCleaning(true)
+                      try {
+                        const result = await request<{ pending: boolean }>('cleanup', 'POST')
+                        await q.refetch()
+                        notify(
+                          result.pending
+                            ? 'Cleanup is still in progress.'
+                            : 'Deletion cleanup complete.',
+                        )
+                      } catch (error) {
+                        notify(message(error))
+                      } finally {
+                        setCleaning(false)
+                      }
+                    }}
+                  >
+                    Resume deletion cleanup
+                  </Button>
+                </div>
+              )}
               <Suspense fallback={<Loading />}>
                 <Outlet />
               </Suspense>

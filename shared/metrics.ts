@@ -1,5 +1,5 @@
 import {
-  type ApplicationSnapshot as App,
+  type ApplicationListItem as App,
   type Search,
   active,
   summary,

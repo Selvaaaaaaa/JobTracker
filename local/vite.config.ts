@@ -3,11 +3,19 @@ import { defineConfig, mergeConfig, type ViteDevServer } from 'vite'
 import config from '../vite.config.ts'
 import { localHttp } from './auth.ts'
 import { seedLocal } from './credentials.ts'
-import { createLocalTable, localClient, localTable } from './db.ts'
+import {
+  copyLegacyDeletionMarkers,
+  createLocalTable,
+  localClient,
+  localControl,
+  localTable,
+} from './db.ts'
 
 export default defineConfig(async () => {
   const { raw, document } = localClient()
   await createLocalTable(raw, localTable)
+  await createLocalTable(raw, localControl)
+  await copyLegacyDeletionMarkers(document)
   await seedLocal(document)
   const handle = localHttp(document)
   return mergeConfig(config, {

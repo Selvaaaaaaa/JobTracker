@@ -9,6 +9,7 @@ export function memory(): Authenticate {
       profile: ProfileState
       records: Map<string, ApplicationSnapshot | 'deleted'>
       events: Map<string, EventItem[]>
+      pending: Set<string>
     }
   >()
   const usernames = new Map<string, string>()
@@ -16,7 +17,12 @@ export function memory(): Authenticate {
   return async (req) => {
     const fixture = req.headers.cookie?.match(/(?:^|; )fixture=(101|202)(?:;|$)/)?.[1]
     if (!fixture || disabled.has(fixture)) throw new Failure(401, 'Sign in required.')
-    const state = users.get(fixture) ?? { profile: null, records: new Map(), events: new Map() }
+    const state = users.get(fixture) ?? {
+      profile: null,
+      records: new Map(),
+      events: new Map(),
+      pending: new Set<string>(),
+    }
     users.set(fixture, state)
     function active() {
       if (!state.profile || state.profile.deleting) conflict()
@@ -42,6 +48,14 @@ export function memory(): Authenticate {
           .filter((r) => r !== 'deleted')
           .map((r) => structuredClone(r))
       },
+      async exportPage(after) {
+        const records = Array.from(state.records.values())
+          .filter((r) => r !== 'deleted' && (!after || r.id > after))
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map((r) => structuredClone(r))
+        const page = records.slice(0, 60)
+        return { records: page, cursor: records.length > 60 ? page.at(-1)?.id : undefined }
+      },
       async get(id) {
         return structuredClone(state.records.get(id))
       },
@@ -60,9 +74,15 @@ export function memory(): Authenticate {
         const existing = state.records.get(id)
         if (!existing || existing === 'deleted' || existing.version !== expected) conflict()
         state.records.set(id, 'deleted')
+        state.pending.add(id)
       },
       async clearHistory(id) {
         state.events.delete(id)
+        state.pending.delete(id)
+        return true
+      },
+      async pendingDeletion() {
+        return state.pending.values().next().value
       },
       async erase() {
         if (state.profile && !state.profile.deleting)
@@ -70,6 +90,7 @@ export function memory(): Authenticate {
         state.profile = { deleting: true }
         state.records.clear()
         state.events.clear()
+        state.pending.clear()
       },
     }
     return {

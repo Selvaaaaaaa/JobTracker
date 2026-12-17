@@ -45,7 +45,7 @@ export async function json(req: ApiRequest) {
     throw new Failure(400, 'Invalid JSON.')
   }
 }
-export function csv(records: Omit<Application, 'history'>[]) {
+export function csv(records: Omit<Application, 'history'>[], header = true) {
   const keys = [...Object.keys(entry.shape), 'created', 'updated'] as (keyof Omit<
     Application,
     'history'
@@ -56,10 +56,8 @@ export function csv(records: Omit<Application, 'history'>[]) {
     v.replaceAll('"', '""') +
     '"'
   return (
-    '\ufeff' +
-    [keys.join(','), ...records.map((a) => keys.map((k) => cell(String(a[k]))).join(','))].join(
-      '\r\n',
-    )
+    (header ? '\ufeff' + keys.join(',') + '\r\n' : '') +
+    records.map((a) => keys.map((k) => cell(String(a[k]))).join(',') + '\r\n').join('')
   )
 }
 const range = z.strictObject({
@@ -118,6 +116,7 @@ export function api(authenticate: Authenticate, origin: string) {
           profile: p,
           account,
           deleting: state?.deleting === true,
+          cleanupPending: Boolean(p && (await identity.db.pendingDeletion())),
         })
       if (state?.deleting) throw new Failure(403, 'Account deletion in progress.')
       if (path === '/profile') {
@@ -147,6 +146,8 @@ export function api(authenticate: Authenticate, origin: string) {
         return send({ ok: true })
       }
       if (!p) throw new Failure(403, 'Complete your profile.')
+      if (path === '/cleanup' && method === 'POST')
+        return send({ pending: await store.resumeDeletion() })
       const day = today(p.timeZone)
       if (path === '/applications' && method === 'POST') {
         const data = parse(entry, await json(req))
@@ -172,8 +173,8 @@ export function api(authenticate: Authenticate, origin: string) {
             req.headers['if-match'],
           )
           if (method === 'DELETE') {
-            await store.delete(id, expected)
-            return send({ deleted: true })
+            const done = await store.delete(id, expected)
+            return send({ deleted: true, cleanupPending: !done })
           }
           const body = await json(req)
           if (action) {
@@ -209,13 +210,30 @@ export function api(authenticate: Authenticate, origin: string) {
           ),
         )
       }
+      if (path === '/export/page' && method === 'POST') {
+        const { cursor } = parse(z.strictObject({ cursor: z.uuidv4().optional() }), await json(req))
+        const page = await identity.db.exportPage(cursor)
+        return send({ text: csv(page.records, !cursor), cursor: page.cursor })
+      }
       if (path === '/export' && method === 'GET') {
-        const output = csv(await store.read())
+        // Retain the original endpoint for small clients. The browser uses bounded pages.
+        const chunks: string[] = []
+        let bytes = 0
+        let cursor: string | undefined
+        do {
+          const page = await identity.db.exportPage(cursor)
+          const text = csv(page.records, !cursor)
+          bytes += Buffer.byteLength(text)
+          if (bytes > 4_000_000)
+            throw new Failure(413, 'Use the paginated export for this workspace.')
+          chunks.push(text)
+          cursor = page.cursor
+        } while (cursor)
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="jobtracker.csv"',
         })
-        return res.end(output)
+        return res.end(chunks.join(''))
       }
       missing()
     } catch (e) {

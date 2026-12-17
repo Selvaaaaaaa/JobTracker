@@ -3,9 +3,11 @@ import { readFile, unlink } from 'node:fs/promises'
 import { createServer, request } from 'node:http'
 import { once } from 'node:events'
 import { DeleteTableCommand } from '@aws-sdk/client-dynamodb'
-import { BatchWriteCommand, PutCommand } from '@aws-sdk/lib-dynamodb'
+import { BatchWriteCommand, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dynamo } from '../backend/src/dynamo'
+import { sessionRevocations } from '../backend/src/session'
+import { Workspace } from '../backend/src/store'
 import { localHttp } from '../local/auth'
 import { authKey, passwordDigest } from '../local/credentials'
 import { createLocalTable, localClient, localOrigin } from '../local/db'
@@ -15,6 +17,8 @@ const enabled = process.env.JOBTRACKER_TEST_DYNAMODB === '1'
 
 describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
   const table = 'JobTrackerTest' + randomUUID().replaceAll('-', '')
+  const control = table + 'Control'
+  const candidate = table + 'Restored'
   const { raw, document } = localClient()
   const a = { email: 'integration-a@example.test', id: randomUUID(), password: randomUUID() }
   const b = { email: 'integration-b@example.test', id: randomUUID(), password: randomUUID() }
@@ -22,11 +26,15 @@ describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
   let clock = Date.now()
   let base: string
   let createdTable = false
-  const server = createServer(localHttp(document, table, () => clock, 3600))
+  let createdControl = false
+  let createdCandidate = false
+  const server = createServer(localHttp(document, table, () => clock, 3600, control))
 
   beforeAll(async () => {
     await createLocalTable(raw, table)
     createdTable = true
+    await createLocalTable(raw, control)
+    createdControl = true
     for (const identity of [a, b]) {
       const salt = randomUUID()
       const digest = await passwordDigest(identity.password, salt)
@@ -56,6 +64,8 @@ describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
       server.close()
     }
     if (createdTable) await raw.send(new DeleteTableCommand({ TableName: table }))
+    if (createdControl) await raw.send(new DeleteTableCommand({ TableName: control }))
+    if (createdCandidate) await raw.send(new DeleteTableCommand({ TableName: candidate }))
     raw.destroy()
   })
 
@@ -184,10 +194,10 @@ describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
     expect(
       await (await call(path + '/history', 'GET', first.session, first.account)).json(),
     ).toHaveLength(2)
-    const db = dynamo(document, table, a.id)
+    const db = dynamo(document, table, control, a.id)
     const current = await db.get(recordId)
     if (!current || current === 'deleted') throw Error('Missing snapshot')
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; page < 12; page++) {
       await document.send(
         new BatchWriteCommand({
           RequestItems: {
@@ -203,14 +213,41 @@ describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
         }),
       )
     }
-    expect((await db.list()).length).toBe(106)
+    expect((await db.list()).length).toBe(253)
     const page = await call('/applications/search', 'POST', first.session, first.account, {
       ...initial,
-      page: 6,
+      page: 13,
     })
     const results = await page.json()
-    expect(results.total).toBe(106)
-    expect(results.items).toHaveLength(6)
+    expect(results.total).toBe(253)
+    expect(results.items).toHaveLength(13)
+    const filtered = await call('/applications/search', 'POST', first.session, first.account, {
+      ...initial,
+      term: 'not in workspace',
+    })
+    expect(await filtered.json()).toMatchObject({ total: 0 })
+    const exportParts: string[] = []
+    let cursor: string | undefined
+    do {
+      const chunk = await call(
+        '/export/page',
+        'POST',
+        first.session,
+        first.account,
+        cursor ? { cursor } : {},
+      )
+      expect(chunk.status).toBe(200)
+      const next: { text: string; cursor?: string } = await chunk.json()
+      exportParts.push(next.text)
+      expect(next.cursor === undefined || next.cursor !== cursor).toBe(true)
+      cursor = next.cursor
+    } while (cursor)
+    expect(exportParts.length).toBeGreaterThan(4)
+    const output = exportParts.join('')
+    expect(output.match(/"Alpha private"/g)).toHaveLength(253)
+    expect(output.match(/company,title/g)).toHaveLength(1)
+    const original = await call('/export', 'GET', first.session, first.account)
+    expect(output).toBe(Buffer.from(await original.arrayBuffer()).toString('utf8'))
     clock += 301_000
     expect(
       (await call('/account', 'DELETE', first.session, first.account, { confirm: a.email })).status,
@@ -219,9 +256,15 @@ describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
     expect(
       (await call('/account', 'DELETE', fresh.session, fresh.account, { confirm: b.email })).status,
     ).toBe(422)
-    expect(
-      (await call('/account', 'DELETE', fresh.session, fresh.account, { confirm: a.email })).status,
-    ).toBe(200)
+    const erase = () =>
+      call('/account', 'DELETE', fresh.session, fresh.account, { confirm: a.email })
+    expect((await erase()).status).toBe(503)
+    expect(await db.list()).toEqual([])
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const response = await erase()
+      if (response.status === 200) break
+      expect(response.status).toBe(503)
+    }
     expect(await db.list()).toEqual([])
     expect(await db.history(recordId, 2)).toEqual([])
     expect((await call('/profile', 'GET', fresh.session)).status).toBe(401)
@@ -255,5 +298,80 @@ describe.skipIf(!enabled)('HTTP authentication with DynamoDB Local', () => {
     } finally {
       await unlink(mailbox).catch(() => {})
     }
+  })
+
+  it('replays durable cleanup and blocks deleted data restored from a stale snapshot', async () => {
+    const user = randomUUID()
+    const id = randomUUID()
+    const other = randomUUID()
+    const account = {
+      username: 'recovery_test',
+      displayName: 'Synthetic recovery',
+      timeZone: 'UTC',
+    }
+    const payload = { ...blank('2025-01-01'), title: 'Engineer', company: 'Temporary backup' }
+    const primary = dynamo(document, table, control, user)
+    const workspace = new Workspace(primary)
+    await workspace.saveProfile(account, true)
+    await workspace.create(payload, id)
+    await workspace.create({ ...payload, company: 'Still retained' }, other)
+    await createLocalTable(raw, candidate)
+    createdCandidate = true
+    const stale = dynamo(document, candidate, control, user)
+    const quarantined = new Workspace(stale)
+    await quarantined.saveProfile(account, true)
+    await quarantined.create(payload, id)
+    await quarantined.create({ ...payload, company: 'Still retained' }, other)
+    // The hide transaction commits, then the original process disappears.
+    await primary.markDeleted(id, 1)
+    const restarted = dynamo(document, table, control, user)
+    await expect(restarted.pendingDeletion()).resolves.toBe(id)
+    await expect(quarantined.one(id)).rejects.toMatchObject({ status: 404 })
+    expect((await stale.list()).map((row) => row.id)).toEqual([other])
+    expect((await stale.exportPage()).records.map((row) => row.id)).toEqual([other])
+    expect(await stale.history(id, 1)).toEqual([])
+    await expect(quarantined.create(payload, id)).rejects.toMatchObject({ status: 409 })
+    await stale.reconcileRestoredOwner()
+    await stale.reconcileRestoredOwner()
+    expect(
+      (
+        await document.send(
+          new GetCommand({
+            TableName: candidate,
+            Key: { pk: 'USER#' + user, sk: 'APP#' + id },
+          }),
+        )
+      ).Item,
+    ).toBeUndefined()
+    await expect(restarted.pendingDeletion()).resolves.toBe(id)
+    await expect(new Workspace(restarted).resumeDeletion()).resolves.toBe(false)
+    await expect(new Workspace(restarted).delete(id, 1)).resolves.toBe(true)
+    // The durable marker survives queue acknowledgement and still fences the backup.
+    await expect(quarantined.one(id)).rejects.toMatchObject({ status: 404 })
+    await restarted.erase()
+    expect(await stale.profile()).toEqual({ deleting: true })
+    expect(await stale.list()).toEqual([])
+    expect((await stale.exportPage()).records).toEqual([])
+    expect(await stale.history(other, 1)).toEqual([])
+    await expect(quarantined.create(payload, randomUUID())).rejects.toMatchObject({ status: 409 })
+    await stale.reconcileRestoredOwner()
+    expect(
+      (
+        await document.send(
+          new GetCommand({
+            TableName: candidate,
+            Key: { pk: 'NAME#' + account.username, sk: 'CLAIM' },
+          }),
+        )
+      ).Item,
+    ).toBeUndefined()
+  })
+
+  it('stores a monotonic reset cutoff independently of the restorable data table', async () => {
+    const user = randomUUID()
+    const sessions = sessionRevocations(document, control)
+    expect(await sessions.cutoff(user)).toBe(0)
+    await Promise.all([sessions.revokeThrough(user, 300), sessions.revokeThrough(user, 250)])
+    expect(await sessionRevocations(document, control).cutoff(user)).toBe(300)
   })
 })

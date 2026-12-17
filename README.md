@@ -28,14 +28,14 @@ This mode stores its separate database under `.local-data/dynamodb`. If the chec
 ### Storage, sessions and recovery
 
 - Use **Reset password** in Settings and read the verification code from `.local-data/<email>.reset.json`. The local mailbox simulates email delivery. The code is short-lived and can be used once.
-- **Delete account** removes the selected fictional identity's profile, applications and history. Sign in within five minutes of the request. If cleanup is interrupted, sign in and use **Resume deletion**. A deleted demo account stays deleted through restarts.
+- **Delete account** removes the selected fictional identity's profile, applications and history. Sign in within five minutes of the request. If cleanup is interrupted, sign in and use **Resume deletion**. A deleted demo account stays deleted through restarts. Application deletion hides the record immediately. If its history purge is still pending, **Resume deletion cleanup** appears in the workspace.
 - Stop the app with Ctrl+C. `docker compose down` stops Docker resources while preserving the volume. If you intentionally want to reset **all local data**, close the app and run `docker compose down --volumes` for Docker, or rename `.local-data/dynamodb` for Java. Start again to seed an empty database. Preserve the database or export first if you need the records.
 - If startup reports a blocked port, close the old app or emulator on 5174 or 8765. If Docker is unavailable, start Docker Desktop or use the Java instructions above. Use the exact 127.0.0.1 URL so the origin and cookies agree.
 
 ## Verification
 
 - `npm run verify` runs lint, formatting, Vitest, TypeScript, both production builds and the compiled API rejection matrix.
-- `npm run e2e` runs browser regression tests against the isolated test harness. Stop the app on port 5174 first.
+- `npm run e2e` runs browser regressions against the isolated fixture server on port 5175. The persistent app can keep running on port 5174.
 - With DynamoDB Local on port 8765, set `$env:JOBTRACKER_TEST_DYNAMODB='1'` and run `npm exec -- vitest run tests/local.integration.test.ts`. These tests create and remove a separate synthetic table.
 - To check browser persistence on the running local app, run `npm exec -- playwright test --config playwright.local.config.ts`. Restart the app and database, set `$env:JOBTRACKER_PERSISTENCE_PHASE='after'` and rerun the same command. The second pass verifies and removes its synthetic record.
 - `npm run validate:infra` lints both SAM templates. `npm audit --audit-level=high` checks the locked dependencies.
@@ -48,4 +48,4 @@ This mode stores its separate database under `.local-data/dynamodb`. If the chec
 - `local` contains the local auth and bootstrapping code. `tests` contains separate development fixtures and verification.
 - `template.yaml` and `infra/hosting.yaml` describe the future AWS API and static frontend.
 
-See [AWS deployment and cost review](docs/aws.md), [security](SECURITY.md) and [development progress](DEVELOPMENT_PROGRESS.md).
+See [AWS deployment and cost review](docs/aws.md), [recovery and Free Plan exit](docs/recovery-and-expiry.md), [security](SECURITY.md) and [development progress](DEVELOPMENT_PROGRESS.md).

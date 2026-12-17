@@ -75,6 +75,7 @@ export type Session = {
   profile: Profile | null
   account: string
   deleting?: boolean
+  cleanupPending?: boolean
 }
 export const entry = z.strictObject({
   company: text.min(1, 'Enter the company name.'),
@@ -111,6 +112,23 @@ export type EventItem = { from: Status | null; to: Status; at: string; note: str
 export type ApplicationSnapshot = Omit<Application, 'history'> & {
   milestones: { interviewed: boolean; offered: boolean }
 }
+export const listFields = [
+  'id',
+  'title',
+  'company',
+  'type',
+  'applied',
+  'status',
+  'interview',
+  'followUp',
+  'created',
+  'updated',
+  'mode',
+  'priority',
+  'platform',
+  'milestones',
+] as const satisfies readonly (keyof ApplicationSnapshot)[]
+export type ApplicationListItem = Pick<ApplicationSnapshot, (typeof listFields)[number]>
 export type Application = Entry & {
   id: string
   version: number
@@ -199,7 +217,7 @@ export const blank = (day: string): Entry => ({
   priority: '',
   notes: '',
 })
-export function summary(a: Omit<Application, 'history'>) {
+export function summary(a: ApplicationListItem) {
   const { id, title, company, type, applied, status, interview, followUp } = a
   return { id, title, company, type, applied, status, interview, followUp }
 }

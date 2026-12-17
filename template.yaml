@@ -12,8 +12,13 @@ Parameters:
   AuthDomainPrefix:
     Type: String
     AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
+  EnableWorkspacePitr:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
 Conditions:
   IsProduction: !Equals [!Ref Environment, production]
+  WorkspacePitrEnabled: !Equals [!Ref EnableWorkspacePitr, 'true']
 Resources:
   UserPool:
     Type: AWS::Cognito::UserPool
@@ -37,6 +42,8 @@ Resources:
             Priority: 1
       EmailConfiguration:
         EmailSendingAccount: COGNITO_DEFAULT
+      LambdaConfig:
+        PostConfirmation: !GetAtt PasswordResetTrigger.Arn
       Policies:
         PasswordPolicy:
           MinimumLength: 12
@@ -83,8 +90,35 @@ Resources:
     Properties:
       BillingMode: PROVISIONED
       ProvisionedThroughput:
-        ReadCapacityUnits: 5
-        WriteCapacityUnits: 5
+        ReadCapacityUnits: 8
+        WriteCapacityUnits: 8
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      DeletionProtectionEnabled: !If [IsProduction, true, false]
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [WorkspacePitrEnabled, true, false]
+      Tags:
+        - Key: Application
+          Value: JobTracker
+        - Key: Environment
+          Value: !Ref Environment
+  ControlTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 8
+        WriteCapacityUnits: 4
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -98,7 +132,7 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
-      DeletionProtectionEnabled: !If [IsProduction, true, false]
+      DeletionProtectionEnabled: true
       Tags:
         - Key: Application
           Value: JobTracker
@@ -124,6 +158,69 @@ Resources:
           Value: JobTracker
         - Key: Environment
           Value: !Ref Environment
+  PasswordResetLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/jobtracker/${Environment}/password-reset'
+      RetentionInDays: 7
+  PasswordResetRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WritePasswordResetCutoff
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt PasswordResetLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt ControlTable.Arn
+                Condition:
+                  'ForAllValues:StringLike':
+                    dynamodb:LeadingKeys: ['USER#*']
+                  'ForAllValues:StringEquals':
+                    dynamodb:Attributes: [pk, sk, cutoff]
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+                    dynamodb:Attributes: 'false'
+  PasswordResetTrigger:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/
+      Handler: password-reset.handler
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Role: !GetAtt PasswordResetRole.Arn
+      MemorySize: 256
+      Timeout: 5
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: WARN
+        SystemLogLevel: WARN
+        LogGroup: !Ref PasswordResetLogs
+      Environment:
+        Variables:
+          CONTROL_TABLE_NAME: !Ref ControlTable
+      Tags:
+        Application: JobTracker
+        Environment: !Ref Environment
+  AllowCognitoPasswordResetTrigger:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PasswordResetTrigger
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+      SourceAccount: !Ref AWS::AccountId
   ApiRole:
     Type: AWS::IAM::Role
     Properties:
@@ -150,11 +247,28 @@ Resources:
                     dynamodb:PutItem,
                     dynamodb:DeleteItem,
                     dynamodb:ConditionCheckItem,
+                    dynamodb:BatchWriteItem,
                   ]
                 Resource: !GetAtt WorkspaceTable.Arn
                 Condition:
                   'ForAllValues:StringLike':
-                    dynamodb:LeadingKeys: ['USER#*', 'NAME#*', 'SESSION#*']
+                    dynamodb:LeadingKeys: ['USER#*', 'NAME#*']
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action:
+                  [
+                    dynamodb:GetItem,
+                    dynamodb:Query,
+                    dynamodb:PutItem,
+                    dynamodb:UpdateItem,
+                    dynamodb:DeleteItem,
+                    dynamodb:ConditionCheckItem,
+                  ]
+                Resource: !GetAtt ControlTable.Arn
+                Condition:
+                  'ForAllValues:StringLike':
+                    dynamodb:LeadingKeys: ['USER#*', 'SESSION#*']
                   'Null':
                     dynamodb:LeadingKeys: 'false'
               - Effect: Allow
@@ -211,6 +325,7 @@ Resources:
       Environment:
         Variables:
           TABLE_NAME: !Ref WorkspaceTable
+          CONTROL_TABLE_NAME: !Ref ControlTable
           USER_POOL_ID: !Ref UserPool
           USER_POOL_CLIENT_ID: !Ref UserPoolClient
           JOBTRACKER_ORIGIN: !Ref FrontendOrigin
@@ -236,3 +351,7 @@ Outputs:
     Value: !Ref UserPoolClient
   CognitoPoolId:
     Value: !Ref UserPool
+  WorkspaceTableName:
+    Value: !Ref WorkspaceTable
+  ControlTableName:
+    Value: !Ref ControlTable

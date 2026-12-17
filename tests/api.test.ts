@@ -66,7 +66,9 @@ it('hides interrupted deletions and retries only the remaining private revisions
   await expect(workspace.one(id)).rejects.toMatchObject({ status: 404 })
   await expect(workspace.create(fields, id)).rejects.toMatchObject({ status: 409 })
   db.clearHistory = clear
-  await workspace.delete(id, 2)
+  const restarted = new Workspace({ ...db })
+  expect(await db.pendingDeletion()).toBe(id)
+  await expect(restarted.resumeDeletion()).resolves.toBe(false)
   await workspace.delete(id, 2)
   await expect(workspace.create(fields, id)).rejects.toMatchObject({ status: 409 })
   expect(await db.get(id)).toBe('deleted')

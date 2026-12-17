@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { dynamo } from '../backend/src/dynamo.ts'
 import { Workspace } from '../backend/src/store.ts'
 import { blank } from '../shared/model.ts'
-import { localTable } from './db.ts'
+import { localControl, localTable } from './db.ts'
 
 const derive = promisify(scrypt)
 export const privateDirectory = resolve('.local-data')
@@ -109,7 +109,7 @@ export async function seedLocal(client: DynamoDBDocumentClient) {
       }
     }
     if (account.seeded) continue
-    const db = dynamo(client, localTable, account.id)
+    const db = dynamo(client, localTable, localControl, account.id)
     const workspace = new Workspace(db)
     if (!(await db.profile()))
       await workspace.saveProfile(

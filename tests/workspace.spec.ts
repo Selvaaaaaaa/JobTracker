@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { blank } from '../shared/model'
-const origin = 'http://127.0.0.1:5174'
+import { fixtureOrigin as origin } from './fixture-origin'
 async function login(page: Page, user: string) {
   await page.context().addCookies([{ name: 'fixture', value: user, url: origin }])
   await page.goto('./')
@@ -38,6 +39,40 @@ test('restricted sign-in remains reachable when the gateway denies access', asyn
   await page.reload()
   await expect(page.getByText(/from your JobTracker invitation/)).toBeVisible()
   await expect(page.getByText(/create an account/i)).toHaveCount(0)
+})
+test('resumes pending private cleanup after reload and downloads all CSV pages', async ({
+  page,
+}) => {
+  await login(page, '101')
+  let pending = true
+  await page.route('**/api/v1/profile', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), cleanupPending: pending } })
+  })
+  await page.route('**/api/v1/cleanup', async (route) => {
+    pending = false
+    await route.fulfill({ json: { pending } })
+  })
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Resume deletion cleanup' })).toBeVisible()
+  await page.getByRole('button', { name: 'Resume deletion cleanup' }).click()
+  await expect(page.getByRole('button', { name: 'Resume deletion cleanup' })).toHaveCount(0)
+  await expect(page.getByText('Deletion cleanup complete.')).toBeVisible()
+  const cursor = '00000000-0000-4000-8000-000000000001'
+  await page.route('**/api/v1/export/page', (route) => {
+    const body = route.request().postDataJSON()
+    if (body.cursor === cursor) return route.fulfill({ json: { text: '"Second"\r\n' } })
+    return route.fulfill({ json: { text: '\ufeffcompany\r\n"First"\r\n', cursor } })
+  })
+  await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click()
+  const obtained = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export CSV' }).click()
+  const download = await obtained
+  expect(download.suggestedFilename()).toBe('jobtracker.csv')
+  expect(await readFile(await download.path(), 'utf8')).toBe(
+    '\ufeffcompany\r\n"First"\r\n"Second"\r\n',
+  )
 })
 test('onboard, add, edit, change status, filter, delete and switch users', async ({ page }) => {
   await login(page, '101')

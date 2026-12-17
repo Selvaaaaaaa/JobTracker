@@ -1,4 +1,11 @@
-import type { ApplicationSnapshot, Entry, EventItem, Profile, Status } from '../../shared/model.ts'
+import type {
+  ApplicationListItem,
+  ApplicationSnapshot,
+  Entry,
+  EventItem,
+  Profile,
+  Status,
+} from '../../shared/model.ts'
 
 export class Failure extends Error {
   constructor(
@@ -23,12 +30,14 @@ export type ProfileState =
 export type Db = {
   profile: () => Promise<ProfileState>
   saveProfile: (profile: Profile, previous: ProfileState) => Promise<void>
-  list: () => Promise<ApplicationSnapshot[]>
+  list: () => Promise<ApplicationListItem[]>
+  exportPage: (after?: string) => Promise<{ records: ApplicationSnapshot[]; cursor?: string }>
   get: (id: string) => Promise<ApplicationSnapshot | 'deleted' | undefined>
   history: (id: string, version: number) => Promise<EventItem[]>
   save: (record: ApplicationSnapshot, expected: number, event?: EventItem) => Promise<void>
   markDeleted: (id: string, expected: number) => Promise<void>
-  clearHistory: (id: string) => Promise<void>
+  clearHistory: (id: string) => Promise<boolean>
+  pendingDeletion: () => Promise<string | undefined>
   erase: () => Promise<void>
 }
 
@@ -117,9 +126,24 @@ export class Workspace {
     if (!current) missing()
     if (current !== 'deleted') {
       if (current.version !== expected) conflict()
-      await this.db.markDeleted(id, expected)
+      try {
+        await this.db.markDeleted(id, expected)
+      } catch (error) {
+        if (
+          !(error instanceof Failure) ||
+          error.status !== 409 ||
+          (await this.db.get(id)) !== 'deleted'
+        )
+          throw error
+      }
     }
-    await this.db.clearHistory(id)
+    return this.db.clearHistory(id)
+  }
+
+  async resumeDeletion() {
+    const pending = await this.db.pendingDeletion()
+    if (pending) await this.db.clearHistory(pending)
+    return Boolean(await this.db.pendingDeletion())
   }
 
   async erase(deleteVerified: () => Promise<void>) {
