@@ -19,6 +19,13 @@ function scopedDb(client: Datastore, owner: string): Db {
   const user = digits.parse(owner)
   const allowed = new Set<string>()
   return {
+    async hasDeletion(id) {
+      const key = z.uuidv4().parse(id)
+      const rows = await client.executeZCQLQuery(
+        `SELECT ROWID FROM Application_Revisions WHERE Owner_ID = '${user}' AND Application_ID = '${key}' AND Kind = 'delete' LIMIT 1`,
+      )
+      return rows.length > 0
+    },
     async read(table, id) {
       const filter = id ? " AND Application_ID = '" + z.uuidv4().parse(id) + "'" : ''
       const result: Record<string, string>[] = []

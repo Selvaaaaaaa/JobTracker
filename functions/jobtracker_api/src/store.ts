@@ -25,6 +25,7 @@ export function conflict(): never {
 export type Table = 'Users_Profile' | 'Application_Revisions'
 type Fields = Record<string, string>
 export type Db = {
+  hasDeletion: (id: string) => Promise<boolean>
   read: (table: Table, id?: string) => Promise<Fields[]>
   insert: (table: Table, values: Fields) => Promise<void>
   updateProfile: (row: string, values: Fields) => Promise<void>
@@ -109,8 +110,15 @@ export class Workspace {
       Change_Note: note || ' ',
       Kind: kind,
     })
+    // A delayed writer can reuse a revision key after deletion frees it. If the
+    // marker won that race, resume cleanup instead of acknowledging the write.
+    if (kind === 'save' && (await this.db.hasDeletion(id))) {
+      await this.delete(id, version)
+      conflict()
+    }
   }
   async create(data: Entry, id: string = randomUUID()) {
+    if (await this.db.hasDeletion(id)) conflict()
     await this.commit(id, 1, data)
     return id
   }

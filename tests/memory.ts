@@ -20,6 +20,11 @@ export function memory() {
         disabled.add(user)
       },
       db: {
+        async hasDeletion(id) {
+          return data.Application_Revisions.some(
+            (r) => r.Owner_ID === user && r.Application_ID === id && r.Kind === 'delete',
+          )
+        },
         async read(table, id) {
           return data[table]
             .filter((r) => r.Owner_ID === user && (!id || id === r.Application_ID))

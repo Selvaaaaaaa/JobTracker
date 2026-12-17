@@ -27,6 +27,18 @@ async function a11y(page: Page) {
     )
     .toEqual([])
 }
+test('restricted sign-in remains reachable when the gateway denies access', async ({ page }) => {
+  await page.route('**/api/v1/profile', (route) => route.fulfill({ status: 403, body: '' }))
+  await page.goto('./')
+  await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue with email' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toHaveCount(0)
+  await page.unroute('**/api/v1/profile')
+  await page.reload()
+  await expect(page.getByText(/from your JobTracker invitation/)).toBeVisible()
+  await expect(page.getByText(/create an account/i)).toHaveCount(0)
+})
 test('onboard, add, edit, change status, filter, delete and switch users', async ({ page }) => {
   await login(page, '101')
   await page.getByRole('link', { name: /Add/ }).first().click()

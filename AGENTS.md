@@ -1,5 +1,7 @@
 # JobTracker engineering guide
 
+Read DEVELOPMENT_PROGRESS.md before resuming. Update it after every major milestone and before pausing. Record completed work, current status, pending work, changed files, checks and failures, Catalyst state, Git state and exact next steps. Keep it public-safe. Never include credentials, tokens, account identifiers or private user data.
+
 ## Scope and approvals
 
 - Keep the existing public repository and origin. Use short-lived codex/ branches, conventional commits and reviewed changes to main. Never discard local user work. Push or merge only within explicit scope.

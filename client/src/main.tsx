@@ -58,7 +58,7 @@ async function logout() {
     window.dispatchEvent(new Event('logout-error'))
   }
 }
-function Login({ warning }: { warning: boolean }) {
+function Login({ warning, denied = false }: { warning: boolean; denied?: boolean }) {
   const [failed, set] = useState(false)
   async function signin() {
     try {
@@ -72,13 +72,15 @@ function Login({ warning }: { warning: boolean }) {
     <main className="center">
       <div className="auth panel">
         <Brand />
-        <h1>Welcome back</h1>
-        <p>Sign in with your email or create an account to track your applications.</p>
+        <h1>{denied ? 'Access denied' : 'Welcome back'}</h1>
+        <p>
+          {denied
+            ? 'Check your invitation and email verification, or sign in again.'
+            : 'Sign in with the email address from your JobTracker invitation.'}
+        </p>
         <Button onClick={signin}>Continue with email</Button>
-        <small>
-          Registration, verification and password recovery are available on the secure Catalyst
-          sign-in page.
-        </small>
+        {denied && <Button onClick={logout}>Sign out</Button>}
+        <small>You can reset your password on the Catalyst sign-in page.</small>
         {failed && <p role="alert">Sign-in requires a configured Catalyst host.</p>}
         {warning && (
           <>
@@ -212,15 +214,7 @@ function Workspace() {
   if (signedOut || (q.error instanceof ApiError && q.error.status === 401))
     return <Login warning={warning} />
   if (q.error instanceof ApiError && q.error.status === 403)
-    return (
-      <main className="center">
-        <div className="auth panel">
-          <h1>Access denied</h1>
-          <p>Check your account and email verification.</p>
-          <Button onClick={logout}>Sign out</Button>
-        </div>
-      </main>
-    )
+    return <Login warning={warning} denied />
   if (q.error)
     return (
       <main className="center">
