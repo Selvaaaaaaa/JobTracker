@@ -2,7 +2,7 @@
 
 ## Resume here
 
-Development only, 2026-12-17. The local application exists. Keep the existing checkout and cloud project. Read AGENTS.md, docs/catalyst.md and SECURITY.md. Refresh this file after each milestone. Use synthetic records only. Keep the repository public and target ₹0. No billing, paid operations or Production deployment without separate approval.
+Development only, 2026-12-17. Paused at the ₹0 requirement. The owner approved Development Gateway activation only if the restricted Free Tier prevents paid overages. Stop when zero cost cannot be confirmed. No billing, upgrade, charges, GitHub push or Production deployment. Keep the existing checkout and cloud project. Read AGENTS.md, docs/catalyst.md and SECURITY.md. Refresh this file after each milestone. Use synthetic records only.
 
 ## Completed milestones and modified files
 
@@ -25,11 +25,14 @@ Development only, 2026-12-17. The local application exists. Keep the existing ch
 
 ## Current Catalyst and Git state
 
-- Development database and hosted login configured. No deployed Web Client or Functions. Gateway activation was blocked by automatic approval review because it changes security rules and introduces metered traffic. Do not bypass the block. No deployment, billing change or Production action by this session.
-- Local branch codex/project-setup, baseline 5b0f808. Latest checkpoint covers restricted login, deletion recovery and progress tracking. No push or merge. Run git status -sb and git log -5 --oneline to confirm the latest checkpoint.
+- Development database and hosted login configured. No deployed Web Client or Functions. Read-only CLI checks confirmed authentication, active JobTracker and disabled API Gateway. After the earlier automatic review block the owner gave conditional approval. No activation was attempted during this recheck.
+- The console showed restricted Free Tier and a zero December forecast. Breakdown reported no data. Zoho Store offered a separate pay-as-you-go selection. No plan was selected. The [free-tier documentation](https://docs.catalyst.zoho.com/en/deployment-and-billing/billing/free-tier/) describes billable excess usage under pay-as-you-go. It does not specify how this restricted account handles excess requests before subscription. An enforced zero-cost cutoff could not be confirmed.
+- No cloud changes or live application tests in this check. Authentication rules, all API permissions, unauthorized requests and two-account isolation remain unverified in Development. Prior local test results above are unchanged.
+- Local branch codex/project-setup, application checkpoint 25f94ef. Only DEVELOPMENT_PROGRESS.md changed for the billing recheck. No push or merge. Run git status -sb and git log -5 --oneline to confirm the latest checkpoint.
 
 ## Pending work in order
 
 1. Use Node 24. If necessary prepend .tools/node_modules/node-win-x64/bin and .tools/node_modules/.bin to PATH in this checkout. Run catalyst whoami and catalyst project:list. Verify JobTracker Development, the current Free Tier restrictions and usage. Do not reinitialize.
-2. Preserve both tables and hosted login. Before enabling Gateway obtain explicit approval for the security rule transition within verified free allowances. Verify the latest usage, quotas and absence of conflicting resources. Stop if there is any potential charge. Use the origin of the console's Hosted Login URL for JOBTRACKER_ORIGIN, excluding the path. Review email redirects, protected routes and throttling per docs/catalyst.md.
-3. Run npm run verify and npm run e2e. Review the bundles, deploy only approved Development components within free allowances and test the documented two-account matrix. Record results here before any further release decisions.
+2. Obtain authoritative confirmation that the restricted account refuses excess usage without accruing charges across Gateway, Functions, hosting, authentication, mail and Data Store. Do not test by exhausting quotas. The existing conditional approval applies only after this is confirmed.
+3. Preserve both tables and hosted login. Verify quotas and absence of conflicting resources. Enable Gateway only in Development. Use the origin of the console's Hosted Login URL for JOBTRACKER_ORIGIN, excluding the path. Review email redirects, protected routes and throttling per docs/catalyst.md.
+4. Run npm run verify and npm run e2e. Review the bundles, deploy only approved Development components within free allowances and test the documented matrix with two independent synthetic App User accounts. Include anonymous and direct function requests, direct table access, cross-account reads and mutations, session expiry and exports. Record results here before any further release decisions.
